@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Mail outbox · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<h1 class="h3 dt-hero mb-3">Mail outbox</h1>
+<p class="text-body-secondary small">Every message the portal composes is recorded here. While SMTP is disabled, messages are <em>held</em>: you can forward a verification link to the user by other means, or enable SMTP under <a href="{{ url_for('admin.settings_page', page='email') }}">Settings ▸ E-mail</a> and retry. Links expire after {{ site['auth.verification.hours'] }} hours.</p>
+<div class="vstack gap-2">
+{% for m in messages %}
+  <details class="card"><summary class="card-body py-2 d-flex flex-wrap justify-content-between gap-2">
+      <span><span class="badge {% if m.status == 'sent' %}text-bg-success{% elif m.status == 'failed' %}text-bg-danger{% else %}text-bg-warning{% endif %}">{{ m.status }}</span>
+        <strong>{{ m.recipient }}</strong> — {{ m.subject }}</span>
+      <span class="small text-body-secondary">{{ m.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</span></summary>
+    <div class="card-body pt-0">
+      <pre class="small bg-body-tertiary p-2 rounded" style="white-space:pre-wrap">{{ m.body }}</pre>
+      {% if m.error %}<div class="small text-danger">{{ m.error }}</div>{% endif %}
+      {% if m.status != 'sent' and can('settings.manage') %}<form method="post" action="{{ url_for('admin.outbox_retry', message_id=m.id) }}" class="mt-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-primary">Send now via SMTP</button></form>{% endif %}
+    </div></details>
+{% else %}<p class="text-body-secondary">No messages.</p>{% endfor %}
+</div>
+{% endblock %}

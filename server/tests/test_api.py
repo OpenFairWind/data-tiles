@@ -111,6 +111,35 @@ def test_configured_netcdf_archive_serves_numeric_tiles(tmp_path, monkeypatch):
     assert plain.status_code == 200 and decode_numeric_tile(plain.content).shape == (8, 8)
 
 
+def test_netcdf_fill_values_are_masked_at_float32_precision(tmp_path, monkeypatch):
+    xr = __import__("xarray")
+    np = __import__("numpy")
+    root = tmp_path / "netcdf"
+    frame = root / "aiq3" / "d03" / "archive" / "2026" / "12" / "04" / "aiq3_d03_20261204Z1300.nc"
+    frame.parent.mkdir(parents=True)
+    stored_fill = float(np.float32(1e37))  # 9.999999933815813e36, a float32 fill widened to float64
+    declared_fill = 9.99999993e36  # differs from stored_fill in float64, equal in float32
+    values = np.array([[[0.25, stored_fill], [0.75, np.nan]]], dtype="float64")
+    xr.Dataset(
+        {"sfconc": (("time", "latitude", "longitude"), values, {"units": "1"})},
+        coords={"time": [0], "latitude": [-85.0, 85.0], "longitude": [-170.0, 170.0]},
+    ).to_netcdf(frame, encoding={"sfconc": {"_FillValue": declared_fill}})
+    products = tmp_path / "netcdf-products.json"
+    products.write_text(json.dumps({"aiq3": ["sfconc"]}), encoding="utf-8")
+    monkeypatch.setattr(service, "NETCDF_ROOT", root)
+    monkeypatch.setattr(service, "NETCDF_PRODUCTS_FILE", products)
+    monkeypatch.setattr(service, "NETCDF_TILE_SIZE", 8)
+    response = TestClient(service.app).get("/api/netcdf/aiq3/d03/20261204Z1300/tiles/0/0/0",
+                                           params={"variable": "sfconc"})
+    assert response.status_code == 200
+    assert response.headers["datatiles-nodata-rule"] == "non-finite-outside-extent-or-cf-fill-equal-at-float32-v1"
+    assert "DataTiles-Nodata-Rule" in response.headers["access-control-expose-headers"]
+    decoded = decode_numeric_tile(response.content)
+    valid = {value for value in decoded.values if value != decoded.nodata}
+    assert valid == {0.25, 0.75}
+    assert decoded.nodata in decoded.values
+
+
 def test_if_none_match_accepts_lists_weak_validators_and_wildcard(tmp_path, monkeypatch):
     client, _ = configured_service(tmp_path, monkeypatch)
     url = "/api/datasets/weather/tiles/0/0/0"
@@ -158,3 +187,21 @@ def test_netcdf_frame_discovery_is_day_scoped(tmp_path, monkeypatch):
     assert client.get("/api/netcdf/wrf5/domains/frames").status_code == 404
     assert client.get("/api/netcdf/ww33/d02/frames").status_code == 404
     assert service.latest_archive_date(root, "wrf5", "d02", max_days=1) is None
+
+
+def test_runtime_configuration_overrides_netcdf_root(tmp_path, monkeypatch):
+    alternative = tmp_path / "alternative"
+    (alternative / "wrf5" / "d09" / "archive").mkdir(parents=True)
+    products = tmp_path / "netcdf-products.json"
+    products.write_text(json.dumps({"wrf5": ["T2C"]}), encoding="utf-8")
+    runtime = tmp_path / "runtime.json"
+    monkeypatch.setattr(service, "NETCDF_ROOT", tmp_path / "missing")
+    monkeypatch.setattr(service, "NETCDF_PRODUCTS_FILE", products)
+    monkeypatch.setattr(service, "RUNTIME_CONFIG_FILE", runtime)
+    client = TestClient(service.app)
+    assert client.get("/api/netcdf").json()["products"][0]["domains"] == []
+    runtime.write_text(json.dumps({"netcdf_root": str(alternative)}), encoding="utf-8")
+    assert client.get("/api/netcdf").json()["products"][0]["domains"] == ["d09"]
+    runtime.write_text(json.dumps({"netcdf_root": "relative/path"}), encoding="utf-8")
+    assert client.get("/api/netcdf").status_code == 503
+    assert client.get("/readyz").status_code == 503

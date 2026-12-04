@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Request API access · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center"><div class="col-sm-10 col-md-8 col-lg-6">
+  <h1 class="h3 dt-hero mb-3">Request API access</h1>
+  <ol class="small text-body-secondary">
+    <li>Enter your e-mail address. It becomes your user name.</li>
+    <li>Open the confirmation link we send you and choose a password.</li>
+    <li>Request an API key, explaining what you will use it for. An administrator reviews the request.</li>
+  </ol>
+  <div class="card shadow-sm"><div class="card-body p-4">
+    <form method="post" class="vstack gap-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div><label class="form-label" for="email">E-mail address</label>
+        <input class="form-control" id="email" name="email" type="email" value="{{ email }}" autocomplete="email" required autofocus></div>
+      <button class="btn btn-primary" type="submit">Send confirmation link</button>
+    </form>
+    {% if sso_providers() %}<div class="text-center text-body-secondary small my-3">or sign in with</div>
+      <div class="vstack gap-2">{% for p in sso_providers() %}<a class="btn btn-outline-secondary" href="{{ url_for('auth.sso_start', provider=p.id) }}">{{ p.label }}</a>{% endfor %}</div>{% endif %}
+  </div></div>
+  <p class="small text-body-secondary mt-3">Browsing data on the map does not require an account. API keys identify applications and give them their own request quota.</p>
+</div></div>
+{% endblock %}

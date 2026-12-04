@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}API keys · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 dt-hero mb-0">API keys</h1>
+  <a class="btn btn-outline-primary btn-sm" href="{{ url_for('account.playground') }}">Open playground</a>
+</div>
+
+{% if secret %}
+<div class="alert alert-success" role="alert">
+  <h2 class="h6">Your new key “{{ new_key.name }}”</h2>
+  <p class="mb-2">Copy it now. It is shown only once; the service stores only a hash.
+    {% if new_key.status == 'pending' %}<strong>It starts working after an administrator approves the request.</strong>{% endif %}</p>
+  <div class="input-group"><input class="form-control dt-secret" id="secret" value="{{ secret }}" readonly aria-label="New API key">
+    <button class="btn btn-outline-secondary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('secret').value).then(()=>this.textContent='Copied')">Copy</button></div>
+</div>
+{% endif %}
+
+<div class="row g-4">
+  <div class="col-lg-8">
+    {% if keys %}
+    <div class="vstack gap-3">
+    {% for key in keys|reverse %}
+      <div class="card shadow-sm"><div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between gap-2">
+          <div><strong>{{ key.name }}</strong> <span class="badge dt-status-{{ key.status }}">{{ key.status }}</span>
+            <div class="dt-mono text-body-secondary">{{ key.prefix }}…</div></div>
+          <div class="small text-body-secondary text-md-end">Created {{ key.created_at.strftime('%Y-%m-%d') }}
+            {% if key.expires_at %}· expires {{ key.expires_at.strftime('%Y-%m-%d') }}{% endif %}<br>
+            {{ key.request_count }} requests{% if key.last_used_at %} · last {{ key.last_used_at.strftime('%Y-%m-%d %H:%M') }} UTC{% endif %}</div>
+        </div>
+        {% if key.review_note %}<div class="small mt-2"><span class="text-body-secondary">Administrator note:</span> {{ key.review_note }}</div>{% endif %}
+        <details class="mt-2"><summary class="small">Edit</summary>
+          <form method="post" action="{{ url_for('account.update_key', key_id=key.id) }}" class="vstack gap-2 mt-2">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input class="form-control form-control-sm" name="name" value="{{ key.name }}" maxlength="128" aria-label="Key name">
+            <textarea class="form-control form-control-sm" name="reason" rows="3" aria-label="Motivation" {% if key.status != 'pending' %}readonly{% endif %}>{{ key.reason }}</textarea>
+            <div><button class="btn btn-sm btn-primary" type="submit">Save</button></div>
+          </form>
+        </details>
+        <div class="d-flex gap-2 mt-2">
+          {% if key.status in ['pending', 'active'] %}
+          <form method="post" action="{{ url_for('account.revoke_key', key_id=key.id) }}" onsubmit="return confirm('Revoke this key? Applications using it will stop working.')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger" type="submit">Revoke</button></form>
+          {% else %}
+          <form method="post" action="{{ url_for('account.delete_key', key_id=key.id) }}" onsubmit="return confirm('Delete this key record?')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-secondary" type="submit">Delete</button></form>
+          {% endif %}
+        </div>
+      </div></div>
+    {% endfor %}
+    </div>
+    {% else %}<p class="text-body-secondary">You have no API keys yet.</p>{% endif %}
+  </div>
+  <div class="col-lg-4">
+    <div class="card shadow-sm"><div class="card-body">
+      <h2 class="h6">Request a new key</h2>
+      <form method="post" action="{{ url_for('account.create_key') }}" class="vstack gap-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div><label class="form-label small" for="name">Name</label><input class="form-control" id="name" name="name" maxlength="128" placeholder="e.g. Coastal dashboard" required></div>
+        <div><label class="form-label small" for="reason">Motivation</label>
+          <textarea class="form-control" id="reason" name="reason" rows="5" minlength="{{ settings['api.keys.min_reason'] }}" required
+            placeholder="What will you build, which products will you use, and how many requests do you expect?"></textarea>
+          <div class="form-text">At least {{ settings['api.keys.min_reason'] }} characters. {% if settings['api.keys.auto_approve'] == '1' %}Keys are approved automatically.{% else %}An administrator reviews each request.{% endif %}</div></div>
+        <button class="btn btn-primary" type="submit">Request key</button>
+      </form>
+    </div></div>
+    <div class="small text-body-secondary mt-3">Send the key in the <code>X-API-Key</code> header. See the <a href="{{ url_for('public.api_guide') }}">API guide</a>.</div>
+  </div>
+</div>
+{% endblock %}

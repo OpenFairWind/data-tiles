@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}API · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<div class="row g-4">
+<div class="col-lg-8">
+  <h1 class="h3 dt-hero mb-3">Using the API</h1>
+  <p>Every product is served as <strong>numeric tiles</strong>: arrays of stored values in the DataTiles <code>DNT1</code> format, on the Web Mercator (EPSG:3857) XYZ tile grid. Your application decodes the numbers and chooses how to colour, contour, or analyse them. No pre-rendered images are involved.</p>
+
+  <h2 class="h5 mt-4">Authentication</h2>
+  <p>Send your key in the <code>X-API-Key</code> header (an <code>Authorization: Bearer dtk_…</code> header or an <code>api_key</code> query parameter are also accepted). {% if site['api.anonymous.enabled'] == '1' %}Requests without a key are allowed with a lower limit of {{ site['api.anonymous.rate'] }} requests per minute per address.{% else %}Requests without a key are refused.{% endif %} Keys have a default limit of {{ site['api.key.rate'] if site['api.key.rate'] != '0' else 'unlimited' }} requests per minute. Every response reports <code>X-RateLimit-Limit</code> and <code>X-RateLimit-Remaining</code>; exceeding the limit returns <code>429</code> with <code>Retry-After</code>.</p>
+
+  <h2 class="h5 mt-4">Three calls</h2>
+  <ol>
+    <li><strong>Discover products, variables, and domains</strong><pre class="bg-body-tertiary p-2 rounded small"><code>GET /api/netcdf</code></pre></li>
+    <li><strong>List the frames of a day</strong> (omit <code>date</code> for the most recent archived day)<pre class="bg-body-tertiary p-2 rounded small"><code>GET /api/netcdf/{product}/{domain}/frames?date=YYYYMMDD</code></pre></li>
+    <li><strong>Fetch a numeric tile</strong><pre class="bg-body-tertiary p-2 rounded small"><code>GET /api/netcdf/{product}/{domain}/{YYYYMMDDZhhmm}/tiles/{z}/{x}/{y}?variable={name}</code></pre>
+      The response is <code>application/vnd.datatiles.dnt1</code>. Headers declare the source CRS, output CRS, and sampling algorithm (<code>nearest-neighbour-at-Web-Mercator-pixel-centres-v1</code>). Add <code>compression=none</code> for an uncompressed payload.</li>
+  </ol>
+  <pre class="bg-body-tertiary p-3 rounded small"><code>curl -H 'X-API-Key: dtk_…' \
+  '{{ request.url_root.rstrip('/') }}/api/netcdf/wrf5/d02/20261204Z1200/tiles/6/34/24?variable=T2C' -o T2C.dnt1</code></pre>
+
+  <h2 class="h5 mt-4">Decoding</h2>
+  <p>A DNT1 tile is the ASCII magic <code>DNT1</code>, a 4-byte big-endian header length, a JSON header (<code>dtype</code>, <code>shape</code>, <code>byteorder</code>, <code>compression</code>, <code>nodata</code>, <code>scale</code>, <code>offset</code>, <code>unit</code>), and the array bytes. Physical value = raw × scale + offset; cells equal to <code>nodata</code> are missing. The JavaScript decoder used by this site is at <a href="/js/datatiles-client.js"><code>/js/datatiles-client.js</code></a>, and the Python package <code>datatiles</code> provides <code>decode_numeric_tile</code>.</p>
+
+  <h2 class="h5 mt-4">Reference</h2>
+  <p>The complete, generated OpenAPI description of the tile server is available as <a href="/openapi.json">/openapi.json</a> and as interactive documentation at <a href="/docs">/docs</a>.</p>
+</div>
+<div class="col-lg-4">
+  <div class="card shadow-sm"><div class="card-body">
+    <h2 class="h6">Get a key</h2>
+    {% if current_user.is_authenticated %}
+      <p class="small">Manage your keys and try requests interactively.</p>
+      <a class="btn btn-primary btn-sm" href="{{ url_for('account.keys') }}">My API keys</a>
+      <a class="btn btn-outline-primary btn-sm" href="{{ url_for('account.playground') }}">Playground</a>
+    {% elif registration_open %}
+      <p class="small">Register with your e-mail address, then ask for a key and describe its purpose.</p>
+      <a class="btn btn-primary btn-sm" href="{{ url_for('auth.register') }}">Request API access</a>
+    {% else %}<p class="small">Self-registration is closed. Contact the service administrators.</p>{% endif %}
+  </div></div>
+  <div class="alert alert-warning small mt-3">{{ site['site.footer'] }} Products are model outputs with their own resolution, datum, and uncertainty; they are not official charts or certified forecasts.</div>
+</div>
+</div>
+{% endblock %}

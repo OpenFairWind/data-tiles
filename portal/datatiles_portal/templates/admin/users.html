@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Users · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 dt-hero mb-0">Users</h1>
+  <div class="d-flex gap-2">
+    <form class="d-flex gap-2" method="get"><input class="form-control form-control-sm" name="q" value="{{ q }}" placeholder="Search" aria-label="Search users"><button class="btn btn-sm btn-outline-secondary">Search</button></form>
+    <a class="btn btn-sm btn-primary" href="{{ url_for('admin.user_new') }}">New user</a>
+  </div>
+</div>
+<div class="table-responsive"><table class="table table-hover align-middle small">
+  <thead><tr><th>User name</th><th>Roles</th><th>Status</th><th class="d-none d-md-table-cell">Keys</th><th class="d-none d-lg-table-cell">Created</th><th class="d-none d-lg-table-cell">Last sign-in</th><th></th></tr></thead>
+  <tbody>
+  {% for user in users %}
+    <tr>
+      <td><a href="{{ url_for('admin.user_edit', user_id=user.id) }}">{{ user.username }}</a>{% if user.display_name %}<div class="text-body-secondary">{{ user.display_name }}</div>{% endif %}</td>
+      <td>{{ user.roles|map(attribute='name')|join(', ') or '—' }}</td>
+      <td>{% if user.active %}<span class="badge dt-status-active">active</span>{% else %}<span class="badge dt-status-revoked">disabled</span>{% endif %}
+          {% if not user.email_verified %}<span class="badge dt-status-pending">unverified</span>{% endif %}</td>
+      <td class="d-none d-md-table-cell">{{ user.api_keys|length }}</td>
+      <td class="d-none d-lg-table-cell">{{ user.created_at.strftime('%Y-%m-%d') }}</td>
+      <td class="d-none d-lg-table-cell">{{ user.last_login_at.strftime('%Y-%m-%d %H:%M') if user.last_login_at else '—' }}</td>
+      <td class="text-end"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.user_edit', user_id=user.id) }}">Edit</a></td>
+    </tr>
+  {% else %}<tr><td colspan="7" class="text-body-secondary">No users match.</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

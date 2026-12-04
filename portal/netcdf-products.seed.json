@@ -1,0 +1,4 @@
+{
+  "wrf5": {"variables": ["T2C", "RH2", "U10M", "V10M", "WSPD10", "WDIR10", "SLP", "CLDFRA_TOTAL", "DELTA_RAIN"]},
+  "ww33": {"variables": ["hs", "dir", "fp", "period", "lm", "dpt"]}
+}

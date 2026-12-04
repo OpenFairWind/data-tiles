@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}API key requests · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<h1 class="h3 dt-hero mb-3">API key requests</h1>
+<ul class="nav nav-pills small mb-3">
+  {% for s in statuses %}<li class="nav-item"><a class="nav-link {% if status == s %}active{% endif %}" href="{{ url_for('admin.keys', status=s) }}">{{ s|capitalize }} <span class="badge text-bg-light">{{ counts.get(s, 0) }}</span></a></li>{% endfor %}
+  <li class="nav-item"><a class="nav-link {% if status not in statuses %}active{% endif %}" href="{{ url_for('admin.keys', status='all') }}">All</a></li>
+</ul>
+<div class="vstack gap-3">
+{% for key in keys %}
+  <div class="card shadow-sm"><div class="card-body">
+    <div class="d-flex flex-wrap justify-content-between gap-2">
+      <div><strong>{{ key.name }}</strong> <span class="badge dt-status-{{ key.status }}">{{ key.status }}</span>
+        <div class="small"><a href="{{ url_for('admin.user_edit', user_id=key.user_id) }}">{{ key.user.username }}</a> · <code>{{ key.prefix }}…</code></div></div>
+      <div class="small text-body-secondary text-md-end">Requested {{ key.created_at.strftime('%Y-%m-%d %H:%M') }} UTC<br>
+        {{ key.request_count }} requests · limit {{ key.rate_limit if key.rate_limit is not none else 'default' }}/min
+        {% if key.expires_at %}· expires {{ key.expires_at.strftime('%Y-%m-%d') }}{% endif %}</div>
+    </div>
+    <blockquote class="small border-start border-3 ps-2 my-2" style="white-space:pre-wrap">{{ key.reason }}</blockquote>
+    {% if key.review_note %}<div class="small text-body-secondary">Note: {{ key.review_note }}</div>{% endif %}
+    <form method="post" action="{{ url_for('admin.key_review', key_id=key.id) }}" class="row g-2 align-items-end mt-1">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="col-md-5"><label class="form-label small mb-0" for="note{{ key.id }}">Note to the user</label><input class="form-control form-control-sm" id="note{{ key.id }}" name="note" maxlength="2000"></div>
+      <div class="col-6 col-md-2"><label class="form-label small mb-0" for="rate{{ key.id }}">Limit/min</label><input class="form-control form-control-sm" id="rate{{ key.id }}" name="rate_limit" value="{{ key.rate_limit if key.rate_limit is not none else '' }}" placeholder="default" inputmode="numeric"></div>
+      <div class="col-6 col-md-2"><label class="form-label small mb-0" for="days{{ key.id }}">Valid days</label><input class="form-control form-control-sm" id="days{{ key.id }}" name="expires_days" placeholder="keep" inputmode="numeric"></div>
+      <div class="col-md-3 d-flex flex-wrap gap-1">
+        {% if key.status == 'pending' %}<button class="btn btn-sm btn-success" name="action" value="approve">Approve</button><button class="btn btn-sm btn-outline-danger" name="action" value="reject">Reject</button>{% endif %}
+        {% if key.status == 'active' %}<button class="btn btn-sm btn-outline-danger" name="action" value="revoke">Revoke</button>{% endif %}
+        {% if key.status == 'revoked' %}<button class="btn btn-sm btn-outline-success" name="action" value="reactivate">Reactivate</button>{% endif %}
+        <button class="btn btn-sm btn-outline-secondary" name="action" value="limit">Save limits</button>
+        <button class="btn btn-sm btn-outline-secondary" name="action" value="delete" onclick="return confirm('Delete this key record?')">Delete</button>
+      </div>
+    </form>
+  </div></div>
+{% else %}<p class="text-body-secondary">No keys in this list.</p>{% endfor %}
+</div>
+{% endblock %}

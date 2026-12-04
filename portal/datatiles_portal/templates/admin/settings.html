@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · Settings · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<div class="row g-4">
+  <nav class="col-lg-3" aria-label="Settings pages">
+    <div class="list-group small sticky-lg-top" style="top:5rem">
+      {% for key, label in settings_pages.items() %}<a class="list-group-item list-group-item-action {% if key == page %}active{% endif %}" href="{{ url_for('admin.settings_page', page=key) }}">{{ label }}</a>{% endfor %}
+    </div>
+  </nav>
+  <div class="col-lg-9">
+    <h1 class="h3 dt-hero mb-4">{{ title }}</h1>
+    <form method="post" enctype="multipart/form-data" class="vstack gap-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% for section, items in sections.items() %}
+      <div class="card shadow-sm"><div class="card-body">
+        <h2 class="h6 mb-3">{{ section }}</h2>
+        <div class="row g-3">
+        {% for item in items %}
+          {% set value = values[item.key] %}
+          {% if item.kind == 'bool' %}
+            <div class="col-12"><div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" role="switch" id="{{ item.key }}" name="{{ item.key }}" value="1" {% if value == '1' %}checked{% endif %}>
+              <label class="form-check-label" for="{{ item.key }}">{{ item.label }}</label>
+              {% if item.help %}<div class="form-text">{{ item.help }}</div>{% endif %}</div></div>
+          {% elif item.kind == 'color' %}
+            <div class="col-6 col-md-4 col-xl-3"><label class="form-label small mb-0" for="{{ item.key }}">{{ item.label }}</label>
+              <div class="input-group input-group-sm"><input class="form-control form-control-color" type="color" value="{{ value }}" aria-label="{{ item.label }} picker"
+                oninput="this.nextElementSibling.value=this.value"><input class="form-control dt-mono" id="{{ item.key }}" name="{{ item.key }}" value="{{ value }}" pattern="#[0-9a-fA-F]{6}"
+                oninput="if(/^#[0-9a-fA-F]{6}$/.test(this.value))this.previousElementSibling.value=this.value"></div></div>
+          {% else %}
+            <div class="{% if item.kind in ['textarea', 'path', 'url'] or item.key in ['site.tagline', 'site.footer'] %}col-12{% else %}col-md-6{% endif %}">
+              <label class="form-label small mb-0" for="{{ item.key }}">{{ item.label }}</label>
+              {% if item.kind == 'choice' %}
+                <select class="form-select form-select-sm" id="{{ item.key }}" name="{{ item.key }}">{% for c in item.choices %}<option {% if c == value %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+              {% elif item.kind == 'textarea' %}
+                <textarea class="form-control form-control-sm" id="{{ item.key }}" name="{{ item.key }}" rows="4">{{ value }}</textarea>
+              {% elif item.kind == 'secret' %}
+                <input class="form-control form-control-sm" type="password" id="{{ item.key }}" name="{{ item.key }}" autocomplete="new-password" placeholder="{{ 'stored — leave blank to keep' if value else 'not set' }}">
+              {% else %}
+                <input class="form-control form-control-sm {% if item.kind in ['path', 'url'] %}dt-mono{% endif %}" id="{{ item.key }}" name="{{ item.key }}" value="{{ value }}"
+                  {% if item.kind == 'int' %}type="number" {% if item.minimum is not none %}min="{{ item.minimum }}"{% endif %} {% if item.maximum is not none %}max="{{ item.maximum }}"{% endif %}{% elif item.kind == 'url' %}type="url"{% endif %}>
+              {% endif %}
+              {% if item.help %}<div class="form-text">{{ item.help }}</div>{% endif %}
+            </div>
+          {% endif %}
+        {% endfor %}
+        </div>
+      </div></div>
+      {% endfor %}
+
+      {% if page == 'appearance' %}
+      <div class="card shadow-sm"><div class="card-body">
+        <h2 class="h6 mb-3">Logo</h2>
+        <div class="d-flex flex-wrap align-items-center gap-3">
+          {% if logo %}<img src="{{ url_for('public.logo') }}?v={{ range(100000)|random }}" alt="Current logo" style="max-height:56px">{% else %}<span class="text-body-secondary small">No logo uploaded.</span>{% endif %}
+          <input class="form-control form-control-sm w-auto" type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Upload logo">
+          {% if logo %}<div class="form-check"><input class="form-check-input" type="checkbox" name="logo_remove" value="1" id="logo_remove"><label class="form-check-label small" for="logo_remove">Remove logo</label></div>{% endif %}
+        </div>
+        <div class="form-text">PNG, JPEG, WebP, or GIF up to 2 MiB; stored as PNG and shown in the menu bar.</div>
+      </div></div>
+      {% endif %}
+
+      {% if page == 'authentication' %}
+      <div class="alert alert-info small mb-0">Register these callback URLs with each identity provider:
+        <ul class="mb-0">{% for p in ['google', 'microsoft', 'oidc'] %}<li class="dt-mono">{{ (site['site.public_base_url'] or request.url_root).rstrip('/') }}/sso/{{ p }}/callback</li>{% endfor %}</ul></div>
+      {% endif %}
+
+      {% if page == 'paths' %}
+      <div class="card shadow-sm"><div class="card-body">
+        <h2 class="h6">Product allowlist</h2>
+        <p class="small text-body-secondary mb-2">Only the variables listed here are served. Each must be two-dimensional on one-dimensional <code>latitude</code>/<code>longitude</code> axes with at most a singleton <code>time</code>. Saved to <code class="dt-mono">{{ products_path }}</code>; the tile server re-reads it on every request.</p>
+        <textarea class="form-control dt-mono" name="products" rows="14" spellcheck="false" aria-label="Product allowlist JSON">{{ products }}</textarea>
+      </div></div>
+      <div class="card shadow-sm"><div class="card-body small">
+        <h2 class="h6">Archive overview</h2>
+        <div class="table-responsive"><table class="table table-sm mb-2"><thead><tr><th>Product</th><th>Variables</th><th>Domains with archive</th></tr></thead><tbody>
+          {% for row in overview %}<tr><td>{{ row.product }}</td><td>{{ row.variables }}</td><td>{% if row.exists %}{{ row.domains|join(', ') or '—' }}{% else %}<span class="text-danger">not found under the archive root</span>{% endif %}</td></tr>
+          {% else %}<tr><td colspan="3" class="text-body-secondary">No products configured.</td></tr>{% endfor %}</tbody></table></div>
+        <h2 class="h6 mt-3">Fixed at deployment</h2>
+        <dl class="row mb-0"><dt class="col-sm-4">Tile server</dt><dd class="col-sm-8 dt-mono">{{ upstream }}</dd>
+          <dt class="col-sm-4">Runtime file</dt><dd class="col-sm-8 dt-mono">{{ runtime_path }}</dd>
+          <dt class="col-sm-4">State directory</dt><dd class="col-sm-8 dt-mono">{{ state_dir }}</dd>
+          <dt class="col-sm-4">Database</dt><dd class="col-sm-8 dt-mono">{{ database }}</dd></dl>
+        <div class="form-text">A new archive root must be mounted, at the same path, in both the portal and tile-server containers.</div>
+      </div></div>
+      {% endif %}
+
+      <div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Save {{ title|lower }}</button></div>
+    </form>
+
+    {% if page == 'email' %}
+    <form method="post" action="{{ url_for('admin.email_test') }}" class="card card-body shadow-sm mt-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2 class="h6">Send a test message</h2>
+      <div class="d-flex flex-wrap gap-2"><input class="form-control form-control-sm w-auto flex-grow-1" type="email" name="to" value="{{ current_user.email or '' }}" placeholder="recipient@example.org" aria-label="Recipient">
+        <button class="btn btn-sm btn-outline-primary">Send test</button></div>
+      <div class="form-text">Uses the saved settings above. Messages held while SMTP was disabled are in the <a href="{{ url_for('admin.outbox') }}">mail outbox</a>.</div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

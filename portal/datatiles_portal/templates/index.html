@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Browse data · {{ site['site.name'] }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@10.6.1/ol.css">{% endblock %}
+{% block main_class %}p-0{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+<div class="dt-browser" id="browser">
+  <aside aria-label="Data selection">
+    <div class="d-flex justify-content-between align-items-start mb-2">
+      <h1 class="h5 mb-0">Browse data</h1>
+      <button class="btn-close d-lg-none" type="button" id="panelClose" aria-label="Close panel"></button>
+    </div>
+    <p class="small text-body-secondary">Numeric tiles are fetched from the archive and coloured in your browser. Values under the cursor are the stored numbers, not colours.</p>
+    <div class="vstack gap-2">
+      <div class="row g-2">
+        <div class="col-6"><label class="form-label small mb-0" for="product">Product</label><select class="form-select form-select-sm" id="product"></select></div>
+        <div class="col-6"><label class="form-label small mb-0" for="domain">Domain</label><select class="form-select form-select-sm" id="domain"></select></div>
+      </div>
+      <div><label class="form-label small mb-0" for="variable">Variable</label><select class="form-select form-select-sm" id="variable"></select></div>
+      <div class="row g-2">
+        <div class="col-6"><label class="form-label small mb-0" for="day">Day</label><input class="form-control form-control-sm" type="date" id="day"></div>
+        <div class="col-6"><label class="form-label small mb-0" for="frame">Time (UTC)</label><select class="form-select form-select-sm" id="frame"></select></div>
+      </div>
+      <div class="btn-group btn-group-sm w-100" role="group" aria-label="Time navigation">
+        <button class="btn btn-outline-secondary" id="prev" type="button" title="Previous time">◀︎</button>
+        <button class="btn btn-outline-secondary" id="play" type="button" title="Animate">Play</button>
+        <button class="btn btn-outline-secondary" id="next" type="button" title="Next time">▶︎</button>
+      </div>
+      <hr class="my-1">
+      <div class="row g-2">
+        <div class="col-12"><label class="form-label small mb-0" for="palette">Palette</label><select class="form-select form-select-sm" id="palette"></select></div>
+        <div class="col-5"><label class="form-label small mb-0" for="min">Minimum</label><input class="form-control form-control-sm" type="number" step="any" id="min"></div>
+        <div class="col-5"><label class="form-label small mb-0" for="max">Maximum</label><input class="form-control form-control-sm" type="number" step="any" id="max"></div>
+        <div class="col-2 d-flex align-items-end"><button class="btn btn-sm btn-outline-secondary w-100" id="fit" type="button" title="Fit range to the values currently loaded">Fit</button></div>
+      </div>
+      <div class="form-check form-switch small"><input class="form-check-input" type="checkbox" id="autoRange" checked><label class="form-check-label" for="autoRange">Fit range automatically</label></div>
+      <div><label class="form-label small mb-0" for="opacity">Opacity</label><input class="form-range" type="range" min="0" max="1" step="0.05" value="0.8" id="opacity"></div>
+      <div class="form-check form-switch small"><input class="form-check-input" type="checkbox" id="basemap" checked><label class="form-check-label" for="basemap">OpenStreetMap context layer</label></div>
+      <hr class="my-1">
+      <div class="small">
+        <div class="fw-semibold">Request</div>
+        <div class="dt-mono text-body-secondary" id="template">—</div>
+        <div class="mt-2 text-body-secondary">Server: nearest-neighbour sampling at Web Mercator pixel centres (EPSG:4326 → EPSG:3857). Browser: linear colour interpolation over the range above. No values are altered.</div>
+      </div>
+      <div class="alert alert-warning small py-2 mb-0">{{ site['site.footer'] }}</div>
+    </div>
+  </aside>
+  <div class="dt-map-wrap">
+    <button class="btn btn-sm btn-primary dt-panel-toggle shadow" id="panelOpen" type="button" aria-controls="browser">Layers</button>
+    <div id="map" role="application" aria-label="Map"></div>
+    <div class="dt-map-status"><span class="badge text-bg-secondary d-none" id="status"></span></div>
+    <div class="dt-readout" id="readout" aria-live="polite">Move the cursor over the map to read values.</div>
+    <div class="dt-legend" id="legend">
+      <div class="d-flex justify-content-between"><strong id="legendTitle">—</strong><span id="legendUnit"></span></div>
+      <canvas id="legendBar" width="256" height="12" aria-hidden="true"></canvas>
+      <div class="d-flex justify-content-between"><span id="legendMin"></span><span id="legendMax"></span></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/ol@10.6.1/dist/ol.js"></script>
+<script type="module" src="{{ url_for('static', filename='browser.js') }}"></script>
+{% endblock %}

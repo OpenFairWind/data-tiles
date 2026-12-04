@@ -17,6 +17,12 @@ from datatiles.numeric import encode_numeric_tile
 SOURCE_CRS = "EPSG:4326"
 OUTPUT_CRS = "EPSG:3857"
 RESAMPLING = "nearest-neighbour-at-Web-Mercator-pixel-centres-v1"
+#: Cells that are non-finite, outside the source extent, or equal to a declared CF
+#: ``_FillValue``/``missing_value`` after both are rounded to float32 become nodata.
+#: Float32 comparison tolerates archives whose float64 variables carry a fill
+#: written at float32 precision (for example 9.999999933815813e36 against a
+#: declared 9.99999993e36); output tiles are float32, so finer distinctions are lost anyway.
+NODATA_RULE = "non-finite-outside-extent-or-cf-fill-equal-at-float32-v1"
 DEFAULT_NODATA = -3.4028234663852886e38
 TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 STAMP_RE = re.compile(r"^\d{8}Z\d{4}$")
@@ -37,6 +43,28 @@ class NetCDFTile:
     variable: str
     unit: str | None
     source_shape: tuple[int, int]
+
+
+def _declared_fills(da) -> np.ndarray:
+    """Return the finite CF fill and missing values of ``da`` as float32.
+
+    xarray moves the attributes it applies while decoding into ``encoding``;
+    values it could not match remain in the data, so both places are read.
+    """
+    found: list[float] = []
+    for mapping in (da.attrs, da.encoding):
+        for name in ("_FillValue", "missing_value"):
+            raw = mapping.get(name)
+            if raw is None:
+                continue
+            try:
+                values = np.asarray(raw, dtype=np.float64).ravel()
+            except (TypeError, ValueError):
+                continue
+            found.extend(float(value) for value in values if np.isfinite(value))
+    with np.errstate(over="ignore"):
+        fills = np.asarray(sorted(set(found)), dtype=np.float64).astype(np.float32)
+    return fills[np.isfinite(fills)]
 
 
 def load_products(path: Path) -> dict[str, tuple[str, ...]]:
@@ -219,7 +247,7 @@ def netcdf_tile(path: Path, variable: str, z: int, x: int, y: int, *, tile_size:
             values = np.asarray(da.transpose("latitude", "longitude").values, dtype=np.float64)
             values = values[lat_order, :][:, lon_order]
             source_shape = values.shape
-            source_fill = da.attrs.get("_FillValue", da.attrs.get("missing_value"))
+            source_fills = _declared_fills(da)
             unit = str(da.attrs.get("units") or "").strip() or None
     except NetCDFTileError:
         raise
@@ -231,11 +259,9 @@ def netcdf_tile(path: Path, variable: str, z: int, x: int, y: int, *, tile_size:
     inside = ((pixel_lat[:, None] >= lat[0]) & (pixel_lat[:, None] <= lat[-1]) &
               (pixel_lon[None, :] >= lon[0]) & (pixel_lon[None, :] <= lon[-1]))
     valid = inside & np.isfinite(sampled)
-    if source_fill is not None:
-        try:
-            valid &= sampled != float(source_fill)
-        except (TypeError, ValueError):
-            pass
+    if source_fills.size:
+        with np.errstate(over="ignore", invalid="ignore"):
+            valid &= ~np.isin(sampled.astype(np.float32), source_fills)
     output = np.where(valid, sampled, DEFAULT_NODATA).astype(np.float32)
     body = encode_numeric_tile(output.ravel().tolist(), output.shape, dtype="float32", compression=compression,
                                nodata=DEFAULT_NODATA, scale=1.0, offset=0.0, unit=unit)

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New user' if creating else user.username }} · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb"><ol class="breadcrumb small"><li class="breadcrumb-item"><a href="{{ url_for('admin.users') }}">Users</a></li><li class="breadcrumb-item active">{{ 'New' if creating else user.username }}</li></ol></nav>
+<h1 class="h3 dt-hero mb-4">{{ 'New user' if creating else 'Edit user' }}</h1>
+<div class="row g-4">
+  <div class="col-lg-7"><div class="card shadow-sm"><div class="card-body">
+    <form method="post" class="vstack gap-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div><label class="form-label" for="username">User name (e-mail address)</label>
+        <input class="form-control" id="username" name="username" value="{{ request.form.username or user.username }}" required autocomplete="off"></div>
+      <div><label class="form-label" for="display_name">Display name</label>
+        <input class="form-control" id="display_name" name="display_name" value="{{ user.display_name or '' }}" maxlength="128"></div>
+      <fieldset><legend class="form-label fs-6">Roles</legend>
+        {% for role in roles %}<div class="form-check"><input class="form-check-input" type="checkbox" name="roles" value="{{ role.id }}" id="role{{ role.id }}"
+          {% if role in user.roles or (creating and role.name == 'user') %}checked{% endif %}><label class="form-check-label" for="role{{ role.id }}">{{ role.name }} <span class="text-body-secondary small">— {{ role.description }}</span></label></div>{% endfor %}
+      </fieldset>
+      <div class="d-flex flex-wrap gap-4">
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="active" value="1" id="active" {% if user.active %}checked{% endif %}><label class="form-check-label" for="active">Active</label></div>
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="email_verified" value="1" id="verified" {% if user.email_verified %}checked{% endif %}><label class="form-check-label" for="verified">E-mail verified</label></div>
+      </div>
+      <div><label class="form-label" for="password">{{ 'Initial password (optional)' if creating else 'Set a new password (optional)' }}</label>
+        <input class="form-control" id="password" name="password" type="password" minlength="12" autocomplete="new-password"></div>
+      {% if creating %}<div class="form-check"><input class="form-check-input" type="checkbox" name="invite" value="1" id="invite" checked><label class="form-check-label" for="invite">E-mail a link to confirm the address and choose a password</label></div>{% endif %}
+      <div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Save</button><a class="btn btn-outline-secondary" href="{{ url_for('admin.users') }}">Cancel</a></div>
+    </form>
+  </div></div></div>
+  {% if not creating %}
+  <div class="col-lg-5 vstack gap-3">
+    <div class="card shadow-sm"><div class="card-body small">
+      <h2 class="h6">API keys</h2>
+      {% for key in user.api_keys %}<div class="d-flex justify-content-between border-bottom py-1"><span><code>{{ key.prefix }}…</code> {{ key.name }}</span><span class="badge dt-status-{{ key.status }}">{{ key.status }}</span></div>
+      {% else %}<p class="text-body-secondary mb-0">None.</p>{% endfor %}
+      {% if user.api_keys %}<a class="d-inline-block mt-2" href="{{ url_for('admin.keys', status='all') }}">Review all keys</a>{% endif %}
+    </div></div>
+    <div class="card shadow-sm border-danger"><div class="card-body">
+      <h2 class="h6 text-danger">Delete user</h2>
+      <p class="small">Deletes the account and all of its API keys. Request-log entries keep the numeric user id.</p>
+      <form method="post" action="{{ url_for('admin.user_delete', user_id=user.id) }}" onsubmit="return confirm('Delete {{ user.username }} and all API keys? This cannot be undone.')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-outline-danger btn-sm" type="submit" {% if user.id == current_user.id %}disabled{% endif %}>Delete user</button></form>
+    </div></div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

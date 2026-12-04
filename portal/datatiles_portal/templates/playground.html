@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Playground · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<h1 class="h3 dt-hero mb-3">API playground</h1>
+<p class="text-body-secondary">Paste one of your keys (only its prefix is stored, so it cannot be filled in for you), pick a request, and send it. Requests go through the same gateway as your applications and count against the key's quota.</p>
+<div class="row g-4 dt-playground">
+  <div class="col-lg-5">
+    <div class="card shadow-sm"><div class="card-body vstack gap-2">
+      <div><label class="form-label small mb-0" for="key">API key</label>
+        <input class="form-control dt-secret" id="key" autocomplete="off" spellcheck="false" placeholder="dtk_…">
+        <div class="form-text">{% if keys %}Active keys: {% for k in keys %}<code>{{ k.prefix }}…</code> ({{ k.name }}){% if not loop.last %}, {% endif %}{% endfor %}{% else %}You have no active key; <a href="{{ url_for('account.keys') }}">request one</a>. You can still try anonymous requests.{% endif %}</div></div>
+      <div><label class="form-label small mb-0" for="op">Request</label>
+        <select class="form-select" id="op">
+          <option value="discovery">List products and domains</option>
+          <option value="frames">List frames of a day</option>
+          <option value="tile" selected>Fetch a numeric tile</option>
+          <option value="layers">List published map layers</option>
+        </select></div>
+      <div class="row g-2">
+        <div class="col-6"><label class="form-label small mb-0" for="product">Product</label><select class="form-select form-select-sm" id="product"></select></div>
+        <div class="col-6"><label class="form-label small mb-0" for="domain">Domain</label><select class="form-select form-select-sm" id="domain"></select></div>
+        <div class="col-6"><label class="form-label small mb-0" for="variable">Variable</label><select class="form-select form-select-sm" id="variable"></select></div>
+        <div class="col-6"><label class="form-label small mb-0" for="day">Day</label><input class="form-control form-control-sm" type="date" id="day"></div>
+        <div class="col-12"><label class="form-label small mb-0" for="frame">Time</label><select class="form-select form-select-sm" id="frame"></select></div>
+        <div class="col-4"><label class="form-label small mb-0" for="z">z</label><input class="form-control form-control-sm" type="number" id="z" value="6" min="0" max="22"></div>
+        <div class="col-4"><label class="form-label small mb-0" for="x">x</label><input class="form-control form-control-sm" type="number" id="x" value="34" min="0"></div>
+        <div class="col-4"><label class="form-label small mb-0" for="y">y</label><input class="form-control form-control-sm" type="number" id="y" value="24" min="0"></div>
+      </div>
+      <div><label class="form-label small mb-0" for="url">URL</label><input class="form-control form-control-sm dt-mono" id="url"></div>
+      <div class="d-flex gap-2"><button class="btn btn-primary" id="send" type="button">Send</button>
+        <button class="btn btn-outline-secondary" id="curl" type="button">Copy as curl</button></div>
+    </div></div>
+  </div>
+  <div class="col-lg-7">
+    <div class="card shadow-sm"><div class="card-body">
+      <div class="d-flex flex-wrap gap-3 small mb-2" id="meta"><span class="text-body-secondary">No request sent yet.</span></div>
+      <div class="row g-3">
+        <div class="col-md-7"><h2 class="h6">Response headers</h2><pre class="small bg-body-tertiary p-2 rounded" id="headers"></pre></div>
+        <div class="col-md-5"><h2 class="h6">Tile preview</h2><canvas id="preview" width="256" height="256" class="border rounded w-100" style="image-rendering:pixelated;max-width:256px"></canvas></div>
+      </div>
+      <h2 class="h6 mt-2">Body</h2><pre class="small bg-body-tertiary p-2 rounded" id="body"></pre>
+    </div></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='playground.js') }}"></script>{% endblock %}
