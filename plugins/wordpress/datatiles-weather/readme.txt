@@ -1,0 +1,49 @@
+=== DataTiles Weather Explorer ===
+Contributors: datatiles
+Tags: weather, wind, forecast, map, scientific data
+Requires at least: 7.0
+Tested up to: 7.1
+Requires PHP: 8.1
+Stable tag: 0.1.0
+License: Apache-2.0
+License URI: https://www.apache.org/licenses/LICENSE-2.0
+
+Interactive weather maps rendered in the visitor's browser from DataTiles DNT1 numeric tiles. Not for navigation.
+
+== Description ==
+
+DataTiles Weather Explorer adds a "DataTiles Weather Map" block and a `[datatiles_weather]` shortcode. Each map offers a layer menu (wind, temperature, pressure, humidity, clouds, rain, waves), animated wind particles, pressure isolines, a forecast timeline with playback, a model-domain selector, switchable display units, a point inspector with a point-forecast series, and an "About this layer" provenance panel.
+
+All portrayal is performed in the browser. The plugin requests only numeric `application/vnd.datatiles.dnt1` tiles from a DataTiles Online Delivery server's direct NetCDF endpoint (`/api/netcdf/{product}/{domain}/{time}/tiles/{z}/{x}/{y}?variable=…`) and never requests image tiles from it. Colour palettes, the wind-speed magnitude, isolines, unit conversions, display smoothing and particle animation are client-side derivations declared in the provenance panel.
+
+The output is uncertified numerical model data. It MUST NOT be used for navigation or as a substitute for official forecasts or charts.
+
+= External services =
+
+Visitors' browsers contact:
+
+* the DataTiles server configured by the administrator (numeric data tiles and discovery JSON);
+* if enabled, the configured context basemap provider (default: OpenStreetMap standard tiles, subject to the OpenStreetMap Tile Usage Policy, https://operations.osmfoundation.org/policies/tiles/).
+
+Both receive the visitor's IP address, user agent and requested map area. The plugin sets no cookies; it stores preferred display units in the browser's local storage.
+
+== Installation ==
+
+1. Upload the `datatiles-weather` folder to `wp-content/plugins/` and activate it.
+2. Open Settings → DataTiles Weather and enter the DataTiles server URL. The server must be version 1.3 or later, serve direct NetCDF products, and allow this site's origin in `DATATILES_CORS_ORIGINS`. An HTTPS site needs an HTTPS DataTiles server.
+3. Insert the "DataTiles Weather Map" block, or the shortcode `[datatiles_weather layer="wind" lat="40.8" lon="14.25" zoom="6" height="620"]`.
+
+== Frequently Asked Questions ==
+
+= Why does the map show "no configured layer"? =
+
+The bundled catalogue expects products `wrf5` (`U10M`, `V10M`, `T2C`, `SLP`, `RH2`, `CLDFRA_TOTAL`, `DELTA_RAIN`) and `ww33` (`hs`). Layers whose product or variables the server does not declare are hidden. Supply your own catalogue JSON in the settings for other products.
+
+= Does the plugin cache or proxy data? =
+
+No. Tiles flow directly from the DataTiles server to the browser and are cached only in browser memory for the page's lifetime.
+
+== Changelog ==
+
+= 0.1.0 =
+* Initial release.

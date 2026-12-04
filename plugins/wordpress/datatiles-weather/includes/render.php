@@ -1,0 +1,166 @@
+<?php
+/**
+ * Front-end markup shared by the block and the shortcode.
+ *
+ * @package DataTiles\Weather
+ */
+
+namespace DataTiles\Weather;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Block render callback.
+ *
+ * @param array<string,mixed> $attributes Block attributes.
+ */
+function render_block( array $attributes ): string {
+	return render_map( $attributes, true );
+}
+
+/**
+ * Shortcode handler: [datatiles_weather layer="wind" lat="40.8" lon="14.25" zoom="5" height="620" domain="d01" time="20261204Z1200" particles="true" title="…"].
+ *
+ * @param array<string,string>|string $atts Shortcode attributes.
+ */
+function render_shortcode( $atts ): string {
+	$atts = shortcode_atts(
+		array(
+			'layer'     => '',
+			'lat'       => '',
+			'lon'       => '',
+			'zoom'      => '',
+			'height'    => '',
+			'domain'    => '',
+			'time'      => '',
+			'particles' => '',
+			'title'     => '',
+		),
+		is_array( $atts ) ? $atts : array(),
+		'datatiles_weather'
+	);
+	return render_map( $atts, false );
+}
+
+/**
+ * Build the browser configuration from settings and per-instance overrides.
+ *
+ * @param array<string,mixed> $a Instance attributes (block or shortcode).
+ * @return array<string,mixed>
+ */
+function build_config( array $a ): array {
+	$s     = get_settings();
+	$token = static fn( $v ): string => is_string( $v ) && preg_match( TOKEN_PATTERN, $v ) ? $v : '';
+	$num   = static fn( $v, float $min, float $max, $fallback ): float => bounded_float( '' === $v ? null : $v, $min, $max, $fallback );
+	$layer = $token( $a['layer'] ?? '' );
+	$time  = is_string( $a['time'] ?? null ) && preg_match( '/^\d{8}Z\d{4}$/', $a['time'] ) ? $a['time'] : null;
+	$parts = $a['particles'] ?? '';
+	if ( is_string( $parts ) && '' !== $parts ) {
+		$parts = filter_var( $parts, FILTER_VALIDATE_BOOLEAN );
+	} elseif ( ! is_bool( $parts ) ) {
+		$parts = (bool) $s['particles'];
+	}
+	$title = clean_text( $a['title'] ?? '' );
+
+	return array(
+		'serverUrl'    => $s['server_url'],
+		'title'        => '' !== $title ? $title : $s['title'],
+		'layers'       => catalogue(),
+		'initialLayer' => '' !== $layer ? $layer : $s['default_layer'],
+		'initialTime'  => $time,
+		'domain'       => '' !== $token( $a['domain'] ?? '' ) ? $a['domain'] : $s['default_domain'],
+		'center'       => array(
+			$num( $a['lat'] ?? '', -85.0, 85.0, $s['center_lat'] ),
+			$num( $a['lon'] ?? '', -180.0, 180.0, $s['center_lon'] ),
+		),
+		'zoom'         => $num( $a['zoom'] ?? '', 2.0, 11.0, $s['zoom'] ),
+		'maxDataZoom'  => (int) $s['max_data_zoom'],
+		'maxDays'      => (int) $s['max_days'],
+		'opacity'      => (float) $s['opacity'],
+		'particles'    => (bool) $parts,
+		'basemap'      => array(
+			'enabled'     => (bool) $s['basemap_enabled'] && '' !== $s['basemap_url'],
+			'url'         => $s['basemap_url'],
+			'attribution' => $s['basemap_attribution'],
+			'maxZoom'     => (int) $s['basemap_max_zoom'],
+		),
+		'attribution'  => $s['attribution'],
+		'locale'       => str_replace( '_', '-', determine_locale() ),
+		'i18n'         => strings(),
+	);
+}
+
+/**
+ * Translatable interface strings handed to the browser module.
+ *
+ * @return array<string,string>
+ */
+function strings(): array {
+	return array(
+		'loading'          => __( 'Loading numeric tiles…', 'datatiles-weather' ),
+		'discoveryFailed'  => __( 'The DataTiles server could not be reached or declared no NetCDF products.', 'datatiles-weather' ),
+		'noLayers'         => __( 'No configured layer matches the products and variables declared by the DataTiles server.', 'datatiles-weather' ),
+		'noFrames'         => __( 'The DataTiles server lists no frames for this model domain.', 'datatiles-weather' ),
+		'play'             => __( 'Play forecast', 'datatiles-weather' ),
+		'pause'            => __( 'Pause', 'datatiles-weather' ),
+		'layers'           => __( 'Layers', 'datatiles-weather' ),
+		'particles'        => __( 'Particles', 'datatiles-weather' ),
+		'isolines'         => __( 'Isolines', 'datatiles-weather' ),
+		'smooth'           => __( 'Smooth display', 'datatiles-weather' ),
+		'info'             => __( 'About this layer', 'datatiles-weather' ),
+		'close'            => __( 'Close', 'datatiles-weather' ),
+		'zoomIn'           => __( 'Zoom in', 'datatiles-weather' ),
+		'zoomOut'          => __( 'Zoom out', 'datatiles-weather' ),
+		'fullscreen'       => __( 'Full screen', 'datatiles-weather' ),
+		'model'            => __( 'Model', 'datatiles-weather' ),
+		'timeline'         => __( 'Forecast time', 'datatiles-weather' ),
+		'unit'             => __( 'Change unit', 'datatiles-weather' ),
+		'noData'           => __( 'No data at this location', 'datatiles-weather' ),
+		'notice'           => __( 'Uncertified numerical model output. Not for navigation.', 'datatiles-weather' ),
+		'source'           => __( 'Source', 'datatiles-weather' ),
+		'storedUnit'       => __( 'Stored unit', 'datatiles-weather' ),
+		'serverDerivation' => __( 'Server derivation', 'datatiles-weather' ),
+		'clientPortrayal'  => __( 'Client portrayal', 'datatiles-weather' ),
+		'hintWheel'        => __( 'Use Ctrl + scroll to zoom the map', 'datatiles-weather' ),
+		'hintWheelMac'     => __( 'Use ⌘ + scroll to zoom the map', 'datatiles-weather' ),
+		'hintTouch'        => __( 'Use two fingers to move the map', 'datatiles-weather' ),
+		'pointForecast'    => __( 'Point forecast', 'datatiles-weather' ),
+		'from'             => __( 'from', 'datatiles-weather' ),
+		'map'              => __( 'Interactive weather map', 'datatiles-weather' ),
+		'tileError'        => __( 'Some tiles failed to load', 'datatiles-weather' ),
+	);
+}
+
+/**
+ * Render one map container and enqueue its assets.
+ *
+ * @param array<string,mixed> $a        Instance attributes.
+ * @param bool                $is_block Whether called from the block.
+ */
+function render_map( array $a, bool $is_block ): string {
+	$s = get_settings();
+	if ( '' === $s['server_url'] ) {
+		if ( current_user_can( 'manage_options' ) ) {
+			return '<p class="dtw-unconfigured">' . esc_html__( 'DataTiles Weather: configure the DataTiles server URL under Settings → DataTiles Weather.', 'datatiles-weather' ) . '</p>';
+		}
+		return '';
+	}
+	wp_enqueue_style( STYLE );
+	wp_enqueue_script_module( MODULE_ID );
+
+	$height = (int) bounded_float( ( $a['height'] ?? '' ) === '' ? null : $a['height'], 320, 2000, $s['height'] );
+	$config = wp_json_encode( build_config( $a ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+	$attrs  = array(
+		'class'          => 'dtw-root',
+		'style'          => '--dtw-height:' . $height . 'px',
+		'data-dtw-config' => $config,
+	);
+	$wrapper = $is_block && function_exists( 'get_block_wrapper_attributes' )
+		? get_block_wrapper_attributes( $attrs )
+		: implode( ' ', array_map( static fn( $k, $v ) => $k . '="' . esc_attr( $v ) . '"', array_keys( $attrs ), $attrs ) );
+
+	$fallback = esc_html__( 'This interactive weather map needs JavaScript. Uncertified numerical model output. Not for navigation.', 'datatiles-weather' );
+	return '<div ' . $wrapper . '><noscript>' . $fallback . '</noscript></div>';
+}

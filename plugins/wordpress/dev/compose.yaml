@@ -1,0 +1,54 @@
+# Local WordPress 7 development environment for the DataTiles Weather Explorer plugin.
+# Start with plugins/wordpress/dev/setup.sh; see plugins/wordpress/README.md.
+name: datatiles-wordpress
+
+services:
+  db:
+    image: mariadb:11
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${DB_PASSWORD:?run setup.sh to create .env}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?run setup.sh to create .env}
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  wordpress:
+    image: wordpress:7.1.5-php8.3-apache
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WP_PORT:-8088}:80"
+    environment: &wp-env
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD}
+      WORDPRESS_DEBUG: 1
+      WORDPRESS_CONFIG_EXTRA: |
+        define('WP_ENVIRONMENT_TYPE', 'local');
+        define('WP_DEBUG_LOG', true);
+        define('WP_DEBUG_DISPLAY', false);
+    volumes: &wp-volumes
+      - wp:/var/www/html
+      # The plugin is mounted read-only from the repository: edits appear on reload.
+      - ../datatiles-weather:/var/www/html/wp-content/plugins/datatiles-weather:ro
+
+  cli:
+    image: wordpress:cli-2.12.0-php8.3
+    profiles: ["tools"]
+    depends_on:
+      - wordpress
+    user: "33:33"
+    environment: *wp-env
+    volumes: *wp-volumes
+
+volumes:
+  db:
+  wp:

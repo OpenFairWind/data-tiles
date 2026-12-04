@@ -1,0 +1,89 @@
+{
+  "profile": "datatiles-weather-catalogue-v1",
+  "description": "Default client-side portrayal recipes. Each layer names a NetCDF product and variable(s) that the DataTiles server must declare in /api/netcdf; palettes are expressed in the layer's stored unit.",
+  "layers": [
+    {
+      "id": "wind",
+      "label": "Wind",
+      "icon": "wind",
+      "kind": "vector",
+      "product": "wrf5",
+      "u": "U10M",
+      "v": "V10M",
+      "unit": "m s-1",
+      "quantity": "10 m wind speed and direction",
+      "palette": [[0, "#3b4b8c"], [3, "#3f7fb5"], [6, "#3fae9b"], [9, "#6cc35a"], [12, "#e3d34a"], [15, "#f39a3b"], [18, "#e0523a"], [22, "#b02a5b"], [27, "#6e2a8a"], [33, "#e8e0f0"]]
+    },
+    {
+      "id": "temperature",
+      "label": "Temperature",
+      "icon": "thermometer",
+      "kind": "scalar",
+      "product": "wrf5",
+      "variable": "T2C",
+      "unit": "degC",
+      "quantity": "2 m air temperature",
+      "palette": [[-30, "#e6e6ff"], [-20, "#8f6bd6"], [-10, "#3b5fc1"], [0, "#3fa3d8"], [8, "#4cc3a6"], [15, "#a6d65a"], [22, "#f2d24b"], [28, "#f39236"], [34, "#dc3e2f"], [42, "#8c1d3f"]],
+      "isolines": {"interval": 2, "base": 0, "default": false}
+    },
+    {
+      "id": "pressure",
+      "label": "Pressure",
+      "icon": "gauge",
+      "kind": "scalar",
+      "product": "wrf5",
+      "variable": "SLP",
+      "unit": "hPa",
+      "quantity": "Sea-level pressure",
+      "palette": [[960, "#5b2a86"], [990, "#3b6fb6"], [1005, "#5fb6a8"], [1013, "#d9e6c3"], [1020, "#f1c26a"], [1035, "#d0643a"], [1050, "#8c2a2a"]],
+      "isolines": {"interval": 4, "base": 0, "default": true}
+    },
+    {
+      "id": "humidity",
+      "label": "Humidity",
+      "icon": "droplet",
+      "kind": "scalar",
+      "product": "wrf5",
+      "variable": "RH2",
+      "unit": "%",
+      "quantity": "2 m relative humidity",
+      "palette": [[0, "#a0662f"], [30, "#d9b36b"], [50, "#e7e3b8"], [70, "#7cc3a9"], [85, "#3a8fbf"], [100, "#24468f"]]
+    },
+    {
+      "id": "clouds",
+      "label": "Clouds",
+      "icon": "cloud",
+      "kind": "scalar",
+      "product": "wrf5",
+      "variable": "CLDFRA_TOTAL",
+      "unit": "%",
+      "quantity": "Total cloud fraction",
+      "note": "The source declares the unit % but stores fraction-like values in [0, 1]; values are displayed exactly as stored.",
+      "palette": [[0, "#1f3b57"], [0.3, "#4b6a85"], [0.6, "#9fb4c4"], [1, "#f2f5f7"]]
+    },
+    {
+      "id": "rain",
+      "label": "Rain",
+      "icon": "rain",
+      "kind": "scalar",
+      "product": "wrf5",
+      "variable": "DELTA_RAIN",
+      "unit": "mm",
+      "quantity": "Rain increment as declared by the source",
+      "palette": [[0, "#2b3a4a00"], [0.2, "#5fa8d3"], [2, "#2f7fc1"], [5, "#3cb371"], [10, "#f2d24b"], [20, "#f0703a"], [40, "#c0265e"]]
+    },
+    {
+      "id": "waves",
+      "label": "Waves",
+      "icon": "wave",
+      "kind": "scalar",
+      "product": "ww33",
+      "variable": "hs",
+      "unit": "m",
+      "quantity": "Significant wave height",
+      "validRange": [0, 100],
+      "note": "Land cells in the source hold the NetCDF default fill value 9.97e36, which differs from the declared _FillValue; values outside the source's CF valid_min/valid_max [0, 100] m are treated as missing.",
+      "palette": [[0, "#2a3b8f"], [0.5, "#2f78b8"], [1, "#34a6b4"], [2, "#5cc27a"], [3, "#d9d24a"], [4, "#f08a3a"], [6, "#d33b3b"], [9, "#7a2a8a"]]
+    }
+  ]
+}

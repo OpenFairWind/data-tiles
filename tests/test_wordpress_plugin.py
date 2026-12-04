@@ -1,0 +1,166 @@
+"""Regression tests for the DataTiles Weather Explorer WordPress plugin."""
+from __future__ import annotations
+
+import html
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from datatiles.numeric import encode_numeric_tile
+
+ROOT = Path(__file__).resolve().parents[1]
+WP = ROOT / "plugins/wordpress"
+PLUGIN = WP / "datatiles-weather"
+NODE = shutil.which("node")
+PHP = shutil.which("php")
+
+
+def load_build():
+    spec = importlib.util.spec_from_file_location("dtw_build", WP / "build.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_vendored_decoder_matches_repository_source():
+    assert load_build().drifted() == []
+
+
+def test_versions_and_requirements_are_synchronised():
+    header = (PLUGIN / "datatiles-weather.php").read_text(encoding="utf-8")
+    readme = (PLUGIN / "readme.txt").read_text(encoding="utf-8")
+    block = json.loads((PLUGIN / "blocks/weather-map/block.json").read_text(encoding="utf-8"))
+    version = re.search(r"^ \* Version:\s+(\S+)", header, re.M).group(1)
+    assert f"const VERSION     = '{version}';" in header
+    assert re.search(rf"^Stable tag: {re.escape(version)}$", readme, re.M)
+    assert block["version"] == version
+    assert re.search(r"^ \* Requires at least: 7\.0$", header, re.M)
+    assert "Requires at least: 7.0" in readme
+    assert block["apiVersion"] == 3 and block["name"] == "datatiles/weather-map"
+    assert "Apache-2.0" in header and "Not for navigation" in readme
+
+
+def test_browser_code_requests_numeric_tiles_and_never_image_tiles():
+    sources = {p.name: p.read_text(encoding="utf-8") for p in (PLUGIN / "assets/js").glob("*.js")}
+    joined = "\n".join(sources.values())
+    assert "/api/netcdf/" in sources["weather-core.js"]
+    assert "application/vnd.datatiles.dnt1" in sources["weather-data.js"]
+    # The DataTiles server's derived-image endpoints must not be addressed.
+    assert "/maps/" not in joined and "tilejson" not in joined
+    assert not re.search(r"\.(png|webp|jpe?g)\b", joined)
+    # Server-, admin- and catalogue-supplied strings are never parsed as HTML.
+    assert "innerHTML" not in joined and "insertAdjacentHTML" not in joined
+
+
+def test_no_server_address_is_hard_coded():
+    for path in PLUGIN.rglob("*"):
+        if path.is_file() and path.suffix in {".php", ".js", ".json", ".txt", ".css"}:
+            text = path.read_text(encoding="utf-8")
+            assert not re.search(r"https?://\d{1,3}(\.\d{1,3}){3}", text), path
+    defaults = (PLUGIN / "includes/settings.php").read_text(encoding="utf-8")
+    assert "'server_url'          => ''," in defaults
+
+
+def test_catalogue_layers_reference_declared_demo_variables():
+    catalogue = json.loads((PLUGIN / "assets/catalogue.json").read_text(encoding="utf-8"))
+    demo = json.loads((ROOT / "demo/netcdf-archive/netcdf-products.json").read_text(encoding="utf-8"))
+    ids = [layer["id"] for layer in catalogue["layers"]]
+    assert len(ids) == len(set(ids))
+    wrf5 = set(demo["wrf5"]["variables"])
+    for layer in catalogue["layers"]:
+        assert all(re.fullmatch(r"#[0-9a-f]{6}([0-9a-f]{2})?", colour) for _, colour in layer["palette"])
+        assert [v for v, _ in layer["palette"]] == sorted(v for v, _ in layer["palette"])
+        if layer["id"] in {"wind", "temperature", "pressure", "humidity", "clouds"}:
+            needed = {layer["u"], layer["v"]} if layer["kind"] == "vector" else {layer["variable"]}
+            assert needed <= wrf5, layer["id"]
+
+
+def test_deterministic_plugin_archive(tmp_path):
+    build = load_build()
+    first = build.build_zip(tmp_path / "a.zip")
+    second = build.build_zip(tmp_path / "b.zip")
+    assert first == second
+    import zipfile
+    names = zipfile.ZipFile(tmp_path / "a.zip").namelist()
+    assert "datatiles-weather/datatiles-weather.php" in names
+    assert "datatiles-weather/assets/js/vendor/datatiles-client.js" in names
+    assert all(n.startswith("datatiles-weather/") for n in names)
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_browser_core_and_dnt1_decoding_with_node(tmp_path):
+    values = [1.5, -2.25, -3.4028234663852886e38, 1013.25, 0.0, 7.0]
+    tile = tmp_path / "tile.dnt1"
+    tile.write_bytes(encode_numeric_tile(values, (2, 3), dtype="float32", compression="zlib",
+                                         nodata=-3.4028234663852886e38, unit="HPa"))
+    expect = {"unit": "HPa", "shape": [2, 3], "values": [1.5, -2.25, None, 1013.25, 0.0, 7.0]}
+    env = {**os.environ, "DTW_DNT1_FIXTURE": str(tile), "DTW_DNT1_EXPECT": json.dumps(expect)}
+    result = subprocess.run([NODE, "--test", str(WP / "tests/weather-core.test.mjs")],
+                            capture_output=True, text=True, env=env, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "# SKIP" not in result.stdout
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_browser_modules_parse():
+    for path in sorted(PLUGIN.rglob("*.js")):
+        result = subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, f"{path}: {result.stderr}"
+
+
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_php_sources_lint():
+    for path in sorted(WP.rglob("*.php")):
+        result = subprocess.run([PHP, "-l", str(path)], capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, f"{path}: {result.stdout}{result.stderr}"
+
+
+def run_harness(tmp_path, settings, scenario, role="admin"):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    result = subprocess.run([PHP, str(WP / "tests/render-harness.php"), str(path), scenario, role],
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_shortcode_renders_validated_client_configuration(tmp_path):
+    report = run_harness(tmp_path, {"server_url": "https://dt.example", "attribution": "Meteo"}, "shortcode")
+    cfg = report["config"]
+    assert report["enqueued"] == ["style:datatiles-weather", "module:@datatiles/weather-explorer"]
+    assert cfg["serverUrl"] == "https://dt.example"
+    assert cfg["center"] == [85, 10], "latitude is clamped to the WebMercator range"
+    assert cfg["zoom"] == 5, "non-numeric zoom falls back to the site default"
+    assert cfg["domain"] == "", "path-like domain tokens are rejected"
+    assert cfg["title"] == "Gulf", "markup is stripped from titles"
+    assert cfg["initialLayer"] == "pressure" and cfg["initialTime"] == "20261204Z1200"
+    assert cfg["particles"] is False
+    assert [layer["id"] for layer in cfg["layers"]][:3] == ["wind", "temperature", "pressure"]
+    assert "--dtw-height:480px" in html.unescape(report["html"])
+    assert "Not for navigation" in report["html"]
+
+
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_unconfigured_server_renders_nothing_for_visitors(tmp_path):
+    assert run_harness(tmp_path, {}, "shortcode", role="visitor")["html"] == ""
+    assert "configure the DataTiles server URL" in run_harness(tmp_path, {}, "shortcode", role="admin")["html"]
+
+
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_catalogue_validation_rejects_unsafe_input(tmp_path):
+    report = run_harness(tmp_path, {}, "catalogue")
+    assert report["default_ids"] == ["wind", "temperature", "pressure", "humidity", "clouds", "rain", "waves"]
+    assert all(isinstance(message, str) for message in report["errors"].values())
+    accepted = report["accepted"][0]
+    assert "extra" not in accepted and accepted["icon"] == "layers"
+    assert "<" not in accepted["label"]
+    assert accepted["palette"][1] == [1, "#ffffff"]
+    assert accepted["validRange"] == [0, 100]
+    assert "validRange" in report["errors"]["bad_range"]

@@ -66,6 +66,8 @@ jobs:
           node --check plugins/leaflet/datatiles-leaflet.js
           node --check plugins/openlayers/datatiles-openlayers.js
           node --check plugins/google-maps/datatiles-google-maps.js
+          for f in plugins/wordpress/datatiles-weather/assets/js/*.js plugins/wordpress/datatiles-weather/blocks/weather-map/editor.js; do node --check "$f"; done
+          python plugins/wordpress/build.py --check
       - name: Verify live-rendering contracts
         run: python -m pytest tests/test_profile.py tests/test_surface.py tests/test_documentation.py
 
