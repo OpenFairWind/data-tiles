@@ -100,7 +100,7 @@ export class WeatherExplorer {
     for (const layer of this.cfg.layers) {
       if (Array.isArray(layer.validRange)) for (const v of layerVariables(layer)) validRanges.set(`${layer.product}|${v}`, layer.validRange);
     }
-    this.source = new NetCDFTileSource(this.cfg.serverUrl, { cacheSize: this.cfg.cacheTiles, validRanges });
+    this.source = new NetCDFTileSource(this.cfg.serverUrl, { cacheSize: this.cfg.cacheTiles, validRanges, apiKey: this.cfg.apiKey });
     this.coverage = new CoverageIndex();
     this.composites = new LruCache(this.cfg.cacheTiles);
     this.colorized = new LruCache(this.cfg.cacheTiles);
@@ -1385,6 +1385,7 @@ export function normaliseConfig(c = {}) {
   for (const k of CONTROLS) controls[k] = a.controls?.[k] !== false;
   return {
     serverUrl: String(c.serverUrl ?? "").replace(/\/+$/, ""),
+    apiKey: typeof c.apiKey === "string" ? c.apiKey.trim() : "",
     title: c.title || "DataTiles Weather",
     layers: Array.isArray(c.layers) ? c.layers : [],
     models: Array.isArray(c.models) ? c.models : [],

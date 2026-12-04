@@ -9,6 +9,9 @@
       <div><label class="form-label small mb-0" for="key">API key</label>
         <input class="form-control dt-secret" id="key" autocomplete="off" spellcheck="false" placeholder="dtk_…">
         <div class="form-text">{% if keys %}Active keys: {% for k in keys %}<code>{{ k.prefix }}…</code> ({{ k.name }}){% if not loop.last %}, {% endif %}{% endfor %}{% else %}You have no active key; <a href="{{ url_for('account.keys') }}">request one</a>. You can still try anonymous requests.{% endif %}</div></div>
+      <div><label class="form-label small mb-0" for="appId">Application ID (optional)</label>
+        <input class="form-control form-control-sm dt-mono" id="appId" autocomplete="off" spellcheck="false" placeholder="org.example.app">
+        <div class="form-text">While you are signed in, the playground may use your own keys whatever their website or app binding; other clients must match it.</div></div>
       <div><label class="form-label small mb-0" for="op">Request</label>
         <select class="form-select" id="op">
           <option value="discovery">List products and domains</option>

@@ -13,7 +13,7 @@ from .auth import MIN_PASSWORD
 from .db import get_db
 from .gateway import forget_keys
 from .models import ApiKey, User, utcnow
-from .services import audit, new_api_key, permission_required, send_mail
+from .services import audit, check_app_id, new_api_key, normalise_origin, permission_required, send_mail
 
 bp = Blueprint("account", __name__, url_prefix="/account")
 
@@ -23,6 +23,40 @@ def _own_key(key_id: int) -> ApiKey:
     if key is None or key.user_id != current_user.id:
         abort(404)
     return key
+
+
+def read_binding(form) -> tuple[str | None, str | None]:
+    """Return ``(allowed_origin, app_id)`` from a key form; exactly one must be given."""
+    kind = form.get("binding", "")
+    value = form.get("binding_value", "").strip()
+    if kind == "origin":
+        return normalise_origin(value), None
+    if kind == "app":
+        return None, check_app_id(value)
+    raise ValueError("Choose whether the key is for a website or a mobile application.")
+
+
+def issue_key(db, user: User, name: str, reason: str, origin: str | None, app_id: str | None) -> tuple[ApiKey, str]:
+    """Record a key request for ``user`` (approved at once if the policy says so); return it and its secret."""
+    secret, prefix, digest = new_api_key()
+    days = cfg.get_int(db, "api.keys.default_days")
+    auto = cfg.get_bool(db, "api.keys.auto_approve")
+    key = ApiKey(user_id=user.id, name=name, reason=reason[:4000], prefix=prefix, key_hash=digest,
+                 status="active" if auto else "pending", allowed_origin=origin, app_id=app_id,
+                 expires_at=utcnow() + timedelta(days=days) if days else None)
+    if auto:
+        key.review_note = "approved automatically by policy"
+        key.reviewed_at = utcnow()
+    db.add(key)
+    db.flush()
+    db.refresh(key)
+    audit(db, "key_requested", f"{prefix}… ({user.username})", f"{key.binding}: {reason[:500]}")
+    if not auto:
+        for admin in _admins(db):
+            send_mail(db, admin.email, f"{cfg.get(db, 'site.name')}: API key request from {user.username}",
+                      f"{user.username} requested the API key '{name}' for {key.binding}.\n\nMotivation:\n{reason}\n\n"
+                      f"Review it under Administration ▸ API keys.\n")
+    return key, secret
 
 
 def _admins(db) -> list[User]:
@@ -68,6 +102,11 @@ def create_key():
     reason = request.form.get("reason", "").strip()
     minimum = cfg.get_int(db, "api.keys.min_reason")
     live = [k for k in current_user.api_keys if k.status in {"pending", "active"}]
+    try:
+        origin, app_id = read_binding(request.form)
+    except ValueError as exc:
+        flash(str(exc), "danger")
+        return redirect(url_for(".keys"))
     if not name:
         flash("Give the key a name.", "danger")
     elif len(reason) < minimum:
@@ -75,22 +114,7 @@ def create_key():
     elif len(live) >= cfg.get_int(db, "api.keys.max_per_user"):
         flash("You have reached the maximum number of pending or active keys. Revoke one first.", "danger")
     else:
-        secret, prefix, digest = new_api_key()
-        days = cfg.get_int(db, "api.keys.default_days")
-        auto = cfg.get_bool(db, "api.keys.auto_approve")
-        key = ApiKey(user_id=current_user.id, name=name, reason=reason[:4000], prefix=prefix, key_hash=digest,
-                     status="active" if auto else "pending",
-                     expires_at=utcnow() + timedelta(days=days) if days else None)
-        if auto:
-            key.review_note = "approved automatically by policy"
-            key.reviewed_at = utcnow()
-        db.add(key)
-        audit(db, "key_requested", f"{prefix}…", reason[:500])
-        if not auto:
-            for admin in _admins(db):
-                send_mail(db, admin.email, f"{cfg.get(db, 'site.name')}: API key request from {current_user.username}",
-                          f"{current_user.username} requested the API key '{name}'.\n\nMotivation:\n{reason}\n\n"
-                          f"Review it under Administration ▸ API keys.\n")
+        key, secret = issue_key(db, db.get(User, current_user.id), name, reason, origin, app_id)
         db.commit()
         db.refresh(current_user)
         return render_template("keys.html", keys=current_user.api_keys, settings=cfg.all_values(db),
@@ -110,7 +134,13 @@ def update_key(key_id: int):
             flash("The motivation is too short.", "danger")
             return redirect(url_for(".keys"))
         key.reason = reason[:4000]
-    audit(db, "key_updated", f"{key.prefix}…")
+        if request.form.get("binding"):
+            try:
+                key.allowed_origin, key.app_id = read_binding(request.form)
+            except ValueError as exc:
+                flash(str(exc), "danger")
+                return redirect(url_for(".keys"))
+    audit(db, "key_updated", f"{key.prefix}…", key.binding)
     db.commit()
     flash("Key updated.", "success")
     return redirect(url_for(".keys"))

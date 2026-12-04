@@ -17,7 +17,7 @@ class SettingDef:
     page: str
     section: str
     label: str
-    kind: str = "text"  # text | textarea | bool | color | int | choice | secret | path | url
+    kind: str = "text"  # text | textarea | bool | color | int | choice | secret | path | url | token | bbox
     help: str = ""
     choices: tuple[str, ...] = ()
     minimum: int | None = None
@@ -40,8 +40,6 @@ SETTINGS: list[SettingDef] = [
     SettingDef("site.name", "DataTiles", "appearance", "Identity", "Service name"),
     SettingDef("site.tagline", "Meteo@UniParthenope numeric weather and ocean products, rendered in your browser",
                "appearance", "Identity", "Tagline"),
-    SettingDef("site.public_base_url", "", "appearance", "Identity", "Public base URL", "url",
-               "Absolute URL used in verification e-mails and SSO callbacks; blank derives it from the request."),
     SettingDef("site.footer", "Not for navigation. Products are uncertified research outputs.",
                "appearance", "Identity", "Footer notice"),
     SettingDef("theme.mode", "light", "appearance", "Theme", "Colour mode", "choice", choices=("light", "dark")),
@@ -64,6 +62,13 @@ SETTINGS: list[SettingDef] = [
                choices=("roboto", "system", "serif", "monospace")),
     SettingDef("theme.radius", "0.375rem", "appearance", "Theme", "Corner radius", "choice",
                choices=("0", "0.25rem", "0.375rem", "0.5rem", "0.75rem", "1rem")),
+    SettingDef("browser.default.product", "wrf5", "appearance", "Map browser", "Default product", "token",
+               "Shown when a visitor opens the map without a shared link; ignored if the server does not offer it."),
+    SettingDef("browser.default.domain", "d01", "appearance", "Map browser", "Default domain", "token"),
+    SettingDef("browser.default.variable", "T2C", "appearance", "Map browser", "Default variable", "token"),
+    SettingDef("browser.default.extent", "", "appearance", "Map browser", "Initial extent", "bbox",
+               "West,South,East,North in decimal degrees (WGS 84), for example the bounds of the default domain. "
+               "Blank opens at 40.85 N, 14.25 E, zoom 6."),
 
     SettingDef("auth.local.enabled", "1", "authentication", "Local accounts", "Allow e-mail/password sign-in", "bool"),
     SettingDef("auth.registration.enabled", "1", "authentication", "Local accounts",
@@ -92,6 +97,10 @@ SETTINGS: list[SettingDef] = [
     SettingDef("auth.oidc.client_secret", "", "authentication", "Generic OpenID Connect", "Client secret", "secret"),
     SettingDef("auth.oidc.scopes", "openid email profile", "authentication", "Generic OpenID Connect", "Scopes"),
 
+    SettingDef("site.public_base_url", "", "email", "Links", "Base URL of links in e-mails", "url",
+               "Scheme and host (optionally a path prefix) placed in verification, invitation, and password-reset "
+               "links and in SSO callback URLs, for example https://tiles.example.org. Blank derives it from the "
+               "address of the request that triggered the message."),
     SettingDef("smtp.enabled", "0", "email", "SMTP", "Send e-mail through SMTP", "bool",
                "When disabled, messages are kept in the administrator outbox for manual delivery."),
     SettingDef("smtp.host", "localhost", "email", "SMTP", "Host"),
@@ -184,6 +193,12 @@ def validate(key: str, value: str) -> str:
         return str(number)
     if item.kind == "url" and value and not re.match(r"^https?://[^\s]+$", value):
         raise ValueError(f"{item.label} must be an http(s) URL")
+    if item.kind == "url" and value:
+        value = value.rstrip("/")
+    if item.kind == "token" and value and not TOKEN.fullmatch(value):
+        raise ValueError(f"{item.label} must be a product, domain, or variable identifier")
+    if item.kind == "bbox" and value:
+        value = parse_bbox(value, item.label)
     if item.kind == "path" and not Path(value).is_absolute():
         raise ValueError(f"{item.label} must be an absolute path")
     if key == "site.name" and not 1 <= len(value) <= 80:
@@ -191,6 +206,17 @@ def validate(key: str, value: str) -> str:
     if key in {"site.tagline", "site.footer"} and len(value) > 240:
         raise ValueError(f"{item.label} must contain at most 240 characters")
     return value
+
+
+def parse_bbox(value: str, label: str = "Extent") -> str:
+    """Normalise ``west,south,east,north`` in degrees; the extent may not cross the antimeridian."""
+    try:
+        west, south, east, north = (float(part) for part in value.split(","))
+    except ValueError as exc:
+        raise ValueError(f"{label} must be four comma-separated numbers: west,south,east,north") from exc
+    if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+        raise ValueError(f"{label} must satisfy -180 <= west < east <= 180 and -90 <= south < north <= 90")
+    return ",".join(f"{number:.6g}" for number in (west, south, east, north))
 
 
 def put(db, key: str, value: str) -> str:

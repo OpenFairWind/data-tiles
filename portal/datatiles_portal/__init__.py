@@ -87,6 +87,9 @@ def create_app(overrides: dict | None = None) -> Flask:
     for blueprint in (public_bp, auth_bp, account_bp, admin_bp, gateway_bp):
         app.register_blueprint(blueprint)
 
+    from .cli import portal
+    app.cli.add_command(portal)
+
     @app.context_processor
     def _inject():
         if "portal_values" not in g:

@@ -37,6 +37,8 @@ The administrator configures the DataTiles server URL; the plugin ships with no 
 - allow the WordPress site origin in `DATATILES_CORS_ORIGINS`;
 - be served over HTTPS when the WordPress site is, because browsers block mixed content.
 
+When the server sits behind a [DataTiles Portal](../../portal/README.md) that requires keys, enter the portal key under **Settings → DataTiles Weather → API key**. The plugin sends it in the `X-API-Key` header of every discovery, frame, and tile request; an empty field sends no key. The key is part of the page configuration, so every visitor can read it. Request it in the portal for the WordPress site's origin (for example `https://meteo.uniparthenope.it`): the portal then refuses it in requests whose `Origin` or `Referer` names another site. The setting accepts only `dtk_` keys; an invalid value keeps the stored key and shows an error.
+
 Discovery follows the server: with version 1.4 the plugin reads products and `domains` from `GET /api/netcdf` and lists frames with `GET /api/netcdf/{product}/{domain}/frames[?date=YYYYMMDD]`; with version 1.3 it uses the inline `frames` of `GET /api/netcdf`. The timeline covers up to the configured number of days (default 7), starting at the current UTC day when the archive reaches it and otherwise ending at the most recent archived day. Tiles are requested from `GET /api/netcdf/{product}/{domain}/{time}/tiles/{z}/{x}/{y}?variable={name}`.
 
 The bundled catalogue declares five models and fifteen layers:

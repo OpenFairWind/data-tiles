@@ -22,7 +22,7 @@ The output is uncertified numerical model data. It MUST NOT be used for navigati
 
 Visitors' browsers contact:
 
-* the DataTiles server configured by the administrator (numeric data tiles and discovery JSON);
+* the DataTiles server configured by the administrator (numeric data tiles and discovery JSON), with the optional API key the administrator entered in the X-API-Key header;
 * if enabled, the configured context basemap provider (default: OpenStreetMap standard tiles, subject to the OpenStreetMap Tile Usage Policy, https://operations.osmfoundation.org/policies/tiles/).
 
 If the administrator enables weather stations, the WordPress server (not the visitor's browser) requests the sensor-network portal configured in the settings (default https://network.meteo.uniparthenope.it): its home page, to discover stations, and the public snapshot of each station. The portal receives the site's address and user agent, not visitors' data.
@@ -57,3 +57,4 @@ Not yet. The overlay uses the portal's public snapshots, which cover at most the
 
 = 0.1.0 =
 * Initial release.
+* Optional DataTiles Portal API key, sent in the X-API-Key header; request it for the site's origin, because visitors can read it.

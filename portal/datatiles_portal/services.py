@@ -5,14 +5,16 @@ import hashlib
 import io
 import logging
 import os
+import re
 import secrets
 import smtplib
 from email.message import EmailMessage
 from functools import wraps
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 
-from flask import abort, current_app, request
+from flask import abort, current_app, g, request
 from flask_login import current_user
 from PIL import Image, UnidentifiedImageError
 
@@ -54,11 +56,65 @@ def safe_next(value: str | None) -> str | None:
 # --------------------------------------------------------------------------- audit
 def audit(db, action: str, target: str = "", detail: str = "") -> None:
     actor = current_user if current_user and current_user.is_authenticated else None
-    db.add(AuditEvent(actor_id=actor.id if actor else None, actor=actor.username if actor else "",
+    db.add(AuditEvent(actor_id=actor.id if actor else None, actor=actor.username if actor else g.get("audit_actor", ""),
                       action=action, target=target[:320], detail=detail[:4000], client_ip=client_ip(db)))
 
 
 # --------------------------------------------------------------------------- API keys
+HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
+APP_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{2,254}$")
+
+
+def normalise_origin(value: str) -> str:
+    """Return ``scheme://host[:port]`` for a fully qualified host name or origin URL.
+
+    A bare host name means HTTPS. Paths, queries, credentials, and IP literals
+    other than ``localhost`` are rejected, because browsers send only the origin.
+    """
+    raw = value.strip()
+    if "://" not in raw:
+        raw = "https://" + raw
+    parsed = urlsplit(raw)
+    host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("The origin has an invalid port.") from exc
+    if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password \
+            or parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+        raise ValueError("Give a host name such as meteo.example.org or an origin such as https://meteo.example.org.")
+    if not HOST.fullmatch(host) or (host != "localhost" and ("." not in host or host.replace(".", "").isdigit())):
+        raise ValueError("The origin must use a fully qualified domain name.")
+    default = {"http": 80, "https": 443}[parsed.scheme]
+    return f"{parsed.scheme}://{host}" + (f":{port}" if port and port != default else "")
+
+
+def check_app_id(value: str) -> str:
+    value = value.strip()
+    if not APP_ID.fullmatch(value):
+        raise ValueError("The application ID must be 3-255 letters, digits, '.', '_', ':' or '-', "
+                         "for example it.uniparthenope.meteo.")
+    return value
+
+
+def request_origin() -> str | None:
+    """Origin of the page that sent the request: ``Origin``, else the origin of ``Referer``."""
+    origin = request.headers.get("Origin", "").strip()
+    if origin and origin != "null":
+        return origin.lower().rstrip("/")
+    referer = request.headers.get("Referer", "").strip()
+    if referer:
+        parts = urlsplit(referer)
+        if parts.scheme in {"http", "https"} and parts.hostname:
+            default = {"http": 80, "https": 443}[parts.scheme]
+            try:
+                port = parts.port
+            except ValueError:
+                return None
+            return f"{parts.scheme}://{parts.hostname.lower()}" + (f":{port}" if port and port != default else "")
+    return None
+
+
 def new_api_key() -> tuple[str, str, str]:
     """Return ``(secret, prefix, sha256)``; only the prefix and digest are stored."""
     secret = KEY_PREFIX + secrets.token_urlsafe(32)

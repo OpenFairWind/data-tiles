@@ -287,9 +287,18 @@ function writeHash() {
   history.replaceState(null, '', `#${params}`);
 }
 
+// Administrator defaults (Settings ▸ Appearance ▸ Map browser) apply when the link does not say otherwise.
 function readHash() {
   const params = new URLSearchParams(location.hash.slice(1));
+  const defaults = $('browser').dataset;
   const out = Object.fromEntries(params);
+  out.p ??= defaults.defaultProduct || undefined;
+  out.d ??= defaults.defaultDomain || undefined;
+  out.v ??= defaults.defaultVariable || undefined;
+  const extent = (defaults.defaultExtent || '').split(',').map(Number);
+  if (!out.c && !out.z && extent.length === 4 && extent.every(Number.isFinite)) {
+    view.fit(ol.proj.transformExtent(extent, 'EPSG:4326', 'EPSG:3857'), { padding: [16, 16, 16, 16] });
+  }
   if (out.t) out.day = `${out.t.slice(0, 4)}-${out.t.slice(4, 6)}-${out.t.slice(6, 8)}`;
   if (out.c) { const [lat, lon] = out.c.split(',').map(Number); if (Number.isFinite(lat) && Number.isFinite(lon)) view.setCenter(ol.proj.fromLonLat([lon, lat])); }
   if (out.z && Number.isFinite(+out.z)) view.setZoom(+out.z);

@@ -24,7 +24,8 @@
       <div class="card shadow-sm"><div class="card-body">
         <div class="d-flex flex-wrap justify-content-between gap-2">
           <div><strong>{{ key.name }}</strong> <span class="badge dt-status-{{ key.status }}">{{ key.status }}</span>
-            <div class="dt-mono text-body-secondary">{{ key.prefix }}…</div></div>
+            <div class="dt-mono text-body-secondary">{{ key.prefix }}…</div>
+            <div class="small">Bound to: <span class="dt-mono">{{ key.binding }}</span></div></div>
           <div class="small text-body-secondary text-md-end">Created {{ key.created_at.strftime('%Y-%m-%d') }}
             {% if key.expires_at %}· expires {{ key.expires_at.strftime('%Y-%m-%d') }}{% endif %}<br>
             {{ key.request_count }} requests{% if key.last_used_at %} · last {{ key.last_used_at.strftime('%Y-%m-%d %H:%M') }} UTC{% endif %}</div>
@@ -58,6 +59,15 @@
       <form method="post" action="{{ url_for('account.create_key') }}" class="vstack gap-2">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div><label class="form-label small" for="name">Name</label><input class="form-control" id="name" name="name" maxlength="128" placeholder="e.g. Coastal dashboard" required></div>
+        <fieldset><legend class="form-label small mb-1">Used by</legend>
+          <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="binding" id="bindOrigin" value="origin" checked required>
+            <label class="form-check-label small" for="bindOrigin">a website</label></div>
+          <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="binding" id="bindApp" value="app">
+            <label class="form-check-label small" for="bindApp">a mobile app</label></div>
+          <input class="form-control mt-1" id="binding_value" name="binding_value" maxlength="255" required
+            placeholder="https://meteo.example.org or org.example.app" aria-label="Website origin or application ID">
+          <div class="form-text">Websites: the fully qualified domain name or origin whose pages call the API; requests from other sites are refused. Mobile apps: the unique application ID (bundle or package name), sent in the <code>X-App-Id</code> header.</div>
+        </fieldset>
         <div><label class="form-label small" for="reason">Motivation</label>
           <textarea class="form-control" id="reason" name="reason" rows="5" minlength="{{ settings['api.keys.min_reason'] }}" required
             placeholder="What will you build, which products will you use, and how many requests do you expect?"></textarea>
@@ -65,7 +75,7 @@
         <button class="btn btn-primary" type="submit">Request key</button>
       </form>
     </div></div>
-    <div class="small text-body-secondary mt-3">Send the key in the <code>X-API-Key</code> header. See the <a href="{{ url_for('public.api_guide') }}">API guide</a>.</div>
+    <div class="small text-body-secondary mt-3">Send the key in the <code>X-API-Key</code> header; mobile apps also send <code>X-App-Id</code>. See the <a href="{{ url_for('public.api_guide') }}">API guide</a>.</div>
   </div>
 </div>
 {% endblock %}

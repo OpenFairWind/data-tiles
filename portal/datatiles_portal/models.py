@@ -109,7 +109,21 @@ class ApiKey(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     request_count: Mapped[int] = mapped_column(Integer, default=0)
+    #: Exactly one binding per key requested through the portal: the web origin
+    #: (``https://host[:port]``) whose pages may use the key, or the identifier of
+    #: the mobile application that sends it in ``X-App-Id``. Both ``None`` means
+    #: unbound (keys created before bindings existed, or by an administrator).
+    allowed_origin: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    app_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     user: Mapped[User] = relationship(back_populates="api_keys", foreign_keys=[user_id], lazy="joined")
+
+    @property
+    def binding(self) -> str:
+        if self.allowed_origin:
+            return f"origin {self.allowed_origin}"
+        if self.app_id:
+            return f"app {self.app_id}"
+        return "unbound"
 
     def usable(self, now: datetime | None = None) -> bool:
         now = now or utcnow()

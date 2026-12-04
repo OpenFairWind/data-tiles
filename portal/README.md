@@ -40,7 +40,7 @@ Individual permissions (`users.manage`, `keys.manage`, `settings.manage`, `logs.
 1. A visitor enters only an e-mail address on **Request API access**. The address becomes the user name.
 2. The portal sends a single-use link valid for `auth.verification.hours` (default 24). The link embeds a fingerprint of the current password hash, so it stops working once used.
 3. Opening the link confirms the address, asks for a password (at least 12 characters), activates the account, and signs the user in.
-4. Under **My account ▸ API keys** the user names a key and explains its purpose (at least `api.keys.min_reason` characters). The secret (`dtk_…`) is shown once; only its SHA-256 digest and a 12-character prefix are stored.
+4. Under **My account ▸ API keys** the user names a key, states what will use it (a website, by fully qualified domain name or origin, or a mobile application, by its unique ID), and explains its purpose (at least `api.keys.min_reason` characters). The secret (`dtk_…`) is shown once; only its SHA-256 digest and a 12-character prefix are stored.
 5. The key stays `pending` until an administrator approves it under **Administration ▸ API key requests**, unless `api.keys.auto_approve` is enabled. Administrators who have an e-mail address are notified of new requests (the bootstrap `admin` has none until one is set), and users are notified of decisions.
 
 Key states are `pending`, `active`, `rejected`, and `revoked`. Only `active`, unexpired keys of active users authenticate. Users can rename keys, edit the motivation of pending keys, revoke keys, and delete keys that are not active. Administrators can approve, reject, revoke, reactivate, delete, set a per-key rate limit, and set a validity period.
@@ -51,7 +51,20 @@ Single sign-on is independent of local registration; both can be enabled. SSO us
 
 ### E-mail delivery
 
-Every message is recorded in the **mail outbox**. While SMTP is disabled (the default), messages are kept as `held`. An administrator can read the verification link there and deliver it by other means, or enable SMTP under **Settings ▸ E-mail**, send a test message, and retry delivery. Set **Public base URL** under **Settings ▸ Appearance** so links in e-mails point to the public address.
+Every message is recorded in the **mail outbox**. While SMTP is disabled (the default), messages are kept as `held`. An administrator can read the verification link there and deliver it by other means, or enable SMTP under **Settings ▸ E-mail**, send a test message, and retry delivery. Set **Base URL of links in e-mails** under **Settings ▸ E-mail ▸ Links** (for example `https://tiles.example.org`) so that verification, invitation, and password-reset links, and SSO callback URLs, use the public address rather than the address of the request that triggered the message. A trailing slash is removed; the value must be an `http(s)` URL.
+
+### Key bindings
+
+Every key requested through the portal is bound to exactly one client:
+
+| Binding | Entered as | Normalised to | Accepted when |
+|---|---|---|---|
+| website | `meteo.example.org` or `https://meteo.example.org[:port]` | `scheme://host[:port]` (a bare name means HTTPS; default ports dropped) | the request's `Origin` header, or else the origin of its `Referer`, equals the bound origin |
+| mobile app | an application ID such as `org.example.weather` (3–255 of `A–Z a–z 0–9 . _ : -`) | unchanged | the request's `X-App-Id` header equals the ID |
+
+Paths, queries, credentials, IP addresses, and single-label host names are rejected for websites. A request that presents an active key without a matching binding receives `403` with error `api_key_binding`; the key is not downgraded to anonymous access. The key owner, signed in to the portal, may use any of their keys regardless of binding, so the playground can test them; it has an optional **Application ID** field for app-bound keys. Administrators can change a binding under **Administration ▸ API key requests** (**Binding** and **Origin or app ID**, then **Save limits**). Keys created before bindings existed remain unbound and are accepted from any client.
+
+Bindings limit casual reuse, not determined misuse. Browsers set `Origin` and `Referer` and page scripts cannot change them, so a key copied from one website's pages is refused when another website's pages use it. Non-browser clients can send any header, so a bound key that leaks still works for them until it is revoked. Keys embedded in web pages or applications are therefore public identifiers, and their quotas, not their secrecy, bound the cost of misuse.
 
 ## API access policy
 
@@ -59,11 +72,11 @@ Clients send a key in the `X-API-Key` header. `Authorization: Bearer dtk_…` an
 
 | Class | Condition | Default limit |
 |---|---|---|
-| `key` | a valid active key is presented | `api.key.rate` = 6000 requests/minute per key (0 = unlimited; per-key override) |
+| `key` | a valid active key is presented, matching its binding | `api.key.rate` = 6000 requests/minute per key (0 = unlimited; per-key override) |
 | `ui` | browser session that has opened a portal map, guide, or playground page | `api.ui.rate` = 1200 requests/minute per client address |
 | `anonymous` | anything else | `api.anonymous.rate` = 120 requests/minute per client address, if `api.anonymous.enabled` |
 
-An invalid, pending, expired, rejected, or revoked key returns `401`; the request is not downgraded to anonymous access. When anonymous access is disabled, keyless external requests return `401`, and forwarded `Cache-Control: public` becomes `private` so shared caches do not bypass the check. Exceeding a limit returns `429` with `Retry-After`; responses carry `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
+An invalid, pending, expired, rejected, or revoked key returns `401`, and a key used outside its binding returns `403`; neither request is downgraded to anonymous access. When anonymous access is disabled, keyless external requests return `401`, and forwarded `Cache-Control: public` becomes `private` so shared caches do not bypass the check. Exceeding a limit returns `429` with `Retry-After`; responses carry `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
 
 Limits are fixed one-minute windows held in process memory. They are exact only with one Gunicorn worker process, which is how the image runs (`--workers 1`, `PORTAL_THREADS` threads, default 32). The `ui` class identifies the portal's own map: any client that loads a portal page obtains it, so it is a convenience quota, not an authentication mechanism. Successful key lookups are cached for 15 seconds, so a revocation takes effect within that time (immediately in the process that performed it).
 
@@ -75,13 +88,15 @@ The top menu groups all administration pages.
 - **Administration ▸ Users** and **Roles**: create, read, update, and delete users, including assigning roles, (de)activating, marking addresses verified, setting passwords, and sending invitation links. Administrators cannot delete themselves or remove their own administrator role.
 - **Administration ▸ API key requests**: review, with the user's motivation.
 - **Logs ▸ Request log**: filter by time (UTC), status or status class, request type, access class, product, variable, client address, user, minimum duration, and path; paginate; export up to 100 000 rows as CSV. **Audit trail**: sign-ins, failed sign-ins, registrations, key and user changes, and settings changes. **Mail outbox**: see above.
-- **Settings**: grouped into **Appearance** (name, tagline, public base URL, footer notice, light/dark mode, 14 theme colours, font, corner radius, logo), **Authentication & SSO**, **E-mail**, **API policy**, **Paths** (NetCDF archive root and the product/variable allowlist, validated and written atomically; an overview lists the domains found), and **Logging** (retention, user-agent recording, trusting `X-Forwarded-For`).
+- **Settings**: grouped into **Appearance** (name, tagline, footer notice, light/dark mode, 14 theme colours, font, corner radius, logo, and the map browser's default product, domain, variable, and initial extent), **Authentication & SSO**, **E-mail** (link base URL and SMTP), **API policy**, **Paths** (NetCDF archive root and the product/variable allowlist, validated and written atomically; an overview lists the domains found), and **Logging** (retention, user-agent recording, trusting `X-Forwarded-For`).
 
 The default theme follows the meteo@uniparthenope.it palette: white background, `#2a91eb` accent and top strip, `#292929` text, `#e8e8e8` borders, `#111111` footer, Roboto/Encode Sans Condensed font stack. The fonts are not bundled; browsers without them use the next font in the stack.
 
 Request-log entries are queued in memory and written in batches by one background thread. When the queue holds 100 000 entries, further entries are dropped and counted on the dashboard. Entries older than `logs.retention_days` are deleted every 10 minutes.
 
 ## Public map browser
+
+A visitor who opens the map without a shared link sees the product, domain, and variable set under **Settings ▸ Appearance ▸ Map browser** (default `wrf5`, `d01`, `T2C`) when the server offers them, else the first available ones. **Initial extent** (`west,south,east,north` in degrees, WGS 84; it may not cross the antimeridian) fits the first view to an area, for example a domain's bounds; blank opens at 40.85° N, 14.25° E, zoom 6. A link's own selection and view take precedence.
 
 The home page lists products, domains, and variables from `GET /api/netcdf`, lists frames with `GET /api/netcdf/{product}/{domain}/frames` (today's UTC date first, else the most recent archived day), and requests tiles through the gateway. Tiles are decoded in the browser with the shared `plugins/common/datatiles-client.js` decoder and coloured with a linear palette over the range shown in the legend. The decoded arrays are kept in memory, so the cursor readout reports the stored value of the sampled cell with the unit declared by the source, and changing palette or range redraws without new requests. The selection and view are kept in the URL fragment so they can be shared.
 
@@ -129,6 +144,24 @@ flask --app 'datatiles_portal:create_app()' run --port 8080
 
 Put a TLS-terminating reverse proxy in front of a public deployment, set `PORTAL_SESSION_COOKIE_SECURE=1` and the public base URL, and enable **Trust X-Forwarded-For** only when that proxy sets the header.
 
+## Command line
+
+Administrators can also work inside the container:
+
+```bash
+docker exec datatiles-portal flask --app 'datatiles_portal:create_app()' portal --help
+```
+
+| Command | Effect |
+|---|---|
+| `portal user-create EMAIL [--admin] [--no-invite]` | creates an account named EMAIL with the `user` (or `administrator`) role and, by default, puts an invitation link in the mail outbox |
+| `portal key-request EMAIL --name N --reason R (--origin O \| --app-id A)` | records a key request on the user's behalf with the same validation, quota policy, and notifications as the web form, and logs the secret once |
+| `portal key-review PREFIX approve\|reject\|revoke\|reactivate [--note T]` | applies a review decision and e-mails the user as the web interface does |
+| `portal keys` | lists keys with owner, status, and binding |
+| `portal settings-get [KEY…]` / `portal settings-set [--] KEY VALUE` | reads or validates and stores settings (secrets are masked; use `--` before a value that begins with `-`; the archive root is changed only on the Paths page, which also rewrites `runtime.json`) |
+
+The commands run in a request whose base URL is the configured link base URL, so links they write to e-mails equal those of the web interface. Audit events name `cli` as their actor. Output goes through Python logging to standard output; secrets are never stored.
+
 ## Verification
 
 ```bash
@@ -136,4 +169,4 @@ python -m compileall -q portal
 python -m pytest -q portal/tests
 ```
 
-The tests replace the tile server with a fake upstream. They cover bootstrap, the private initial-password file, CSRF enforcement, sign-in failures and auditing, e-mail-only registration and single-use links, non-disclosure of existing accounts, registration domain rules, password reset of disabled accounts, user CRUD and self-protection, access control of administration pages, the key lifecycle and ownership, quotas, auto-approval, anonymous, UI, and key access classes, rate limiting, byte-for-byte forwarding and conditional requests, upstream failure, dashboard statistics, log filters and CSV export, theme validation and logo upload, secret handling, the Paths page, first-start configuration seeding, and the PWA manifest, service worker, and pages. Browser behaviour (map rendering, service-worker installation) is not exercised by these tests.
+The tests replace the tile server with a fake upstream. They cover bootstrap, the private initial-password file, CSRF enforcement, sign-in failures and auditing, e-mail-only registration and single-use links, non-disclosure of existing accounts, registration domain rules, password reset of disabled accounts, user CRUD and self-protection, access control of administration pages, the key lifecycle and ownership, website and application bindings (validation, normalisation, `Origin`/`Referer`/`X-App-Id` enforcement, owner testing, administrator changes), quotas, auto-approval, anonymous, UI, and key access classes, rate limiting, byte-for-byte forwarding and conditional requests, upstream failure, dashboard statistics, log filters and CSV export, theme validation and logo upload, secret handling, the Paths page, first-start configuration seeding, the addition of binding columns to older databases, the link base URL in e-mails, map-browser defaults and extent validation, the command-line user, key, review, and settings commands, and the PWA manifest, service worker, and pages. Browser behaviour (map rendering, service-worker installation) is not exercised by these tests.

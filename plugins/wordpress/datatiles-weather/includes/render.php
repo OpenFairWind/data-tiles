@@ -85,6 +85,7 @@ function build_config( array $a ): array {
 
 	return array(
 		'serverUrl'    => $s['server_url'],
+		'apiKey'       => $s['api_key'],
 		'title'        => '' !== $title ? $title : $s['title'],
 		'layers'       => $cat['layers'],
 		'models'       => $cat['models'],

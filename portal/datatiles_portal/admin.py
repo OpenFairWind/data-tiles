@@ -175,6 +175,28 @@ def roles():
 
 
 # --------------------------------------------------------------------------- API keys
+KEY_TRANSITIONS = {"approve": ("pending", "active"), "reject": ("pending", "rejected"),
+                   "revoke": ("active", "revoked"), "reactivate": ("revoked", "active")}
+
+
+def review_key(db, key: ApiKey, action: str, note: str, reviewer_id: int | None) -> str | None:
+    """Apply an approve/reject/revoke/reactivate decision; return an error message or ``None``."""
+    source, target = KEY_TRANSITIONS[action]
+    if key.status != source:
+        return f"Only {source} keys can be {action}d."
+    key.status = target
+    key.review_note = note
+    key.reviewed_by = reviewer_id
+    key.reviewed_at = utcnow()
+    if action in {"approve", "reject"} and key.user.email:
+        send_mail(db, key.user.email, f"{cfg.get(db, 'site.name')}: API key '{key.name}' {target}",
+                  f"Your API key request '{key.name}' ({key.prefix}…, {key.binding}) was "
+                  f"{'approved' if target == 'active' else 'rejected'}."
+                  + (f"\n\nNote from the administrator:\n{note}" if note else "") + "\n")
+    audit(db, f"key_{action}", f"{key.prefix}… ({key.user.username})", note)
+    return None
+
+
 @bp.get("/keys")
 @permission_required("keys.manage")
 def keys():
@@ -195,29 +217,25 @@ def key_review(key_id: int):
     key = db.get(ApiKey, key_id) or abort(404)
     action = request.form.get("action")
     note = request.form.get("note", "").strip()[:2000]
-    transitions = {"approve": ("pending", "active"), "reject": ("pending", "rejected"), "revoke": ("active", "revoked"),
-                   "reactivate": ("revoked", "active")}
-    if action in transitions:
-        source, target = transitions[action]
-        if key.status != source:
-            flash(f"Only {source} keys can be {action}d.", "warning")
+    if action in KEY_TRANSITIONS:
+        error = review_key(db, key, action, note, current_user.id)
+        if error:
+            flash(error, "warning")
             return redirect(request.referrer or url_for(".keys"))
-        key.status = target
-        key.review_note = note
-        key.reviewed_by = current_user.id
-        key.reviewed_at = utcnow()
-        if action in {"approve", "reject"} and key.user.email:
-            send_mail(db, key.user.email, f"{cfg.get(db, 'site.name')}: API key '{key.name}' {target}",
-                      f"Your API key request '{key.name}' ({key.prefix}…) was {'approved' if target == 'active' else 'rejected'}."
-                      + (f"\n\nNote from the administrator:\n{note}" if note else "") + "\n")
-        audit(db, f"key_{action}", f"{key.prefix}… ({key.user.username})", note)
     elif action == "limit":
+        if request.form.get("binding"):
+            from .account import read_binding
+            try:
+                key.allowed_origin, key.app_id = read_binding(request.form)
+            except ValueError as exc:
+                flash(str(exc), "danger")
+                return redirect(request.referrer or url_for(".keys"))
         raw = request.form.get("rate_limit", "").strip()
         key.rate_limit = int(raw) if raw.isdigit() else None
         days = request.form.get("expires_days", "").strip()
         if days.isdigit():
             key.expires_at = utcnow() + timedelta(days=int(days)) if int(days) else None
-        audit(db, "key_limits", f"{key.prefix}…", f"rate={key.rate_limit} expires={key.expires_at}")
+        audit(db, "key_limits", f"{key.prefix}…", f"rate={key.rate_limit} expires={key.expires_at} {key.binding}")
     elif action == "delete":
         audit(db, "key_deleted", f"{key.prefix}… ({key.user.username})")
         db.delete(key)

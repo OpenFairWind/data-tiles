@@ -144,6 +144,17 @@ if ( 'shortcode' === $scenario ) {
 		'stations_include' => "ws1, ws2\n../x ws1", 'stations_attribution' => '<script>x</script>Obs',
 	) );
 	$report['sanitized'] = array_intersect_key( $clean, array_flip( array( 'stations_enabled', 'stations_url', 'stations_mode', 'stations_refresh', 'stations_window', 'stations_variable', 'stations_include', 'stations_attribution' ) ) );
+} elseif ( 'apikey' === $scenario ) {
+	$GLOBALS['dtw_settings_errors'] = array();
+	$good = DataTiles\Weather\sanitize_settings( array( 'server_url' => 'https://dt.example', 'api_key' => ' dtk_ABCdef0123456789_-xyzXYZ ' ) );
+	$GLOBALS['dtw_options']['datatiles_weather_settings'] = $good;
+	$bad  = DataTiles\Weather\sanitize_settings( array( 'server_url' => 'https://dt.example', 'api_key' => '<script>dtk_x' ) );
+	$report['good'] = $good['api_key'];
+	$report['bad_kept_previous'] = $bad['api_key'];
+	$report['errors'] = $GLOBALS['dtw_settings_errors'];
+	$html = render_shortcode( array() );
+	preg_match( '/data-dtw-config="([^"]*)"/', $html, $m );
+	$report['config_key'] = json_decode( html_entity_decode( $m[1], ENT_QUOTES, 'UTF-8' ), true )['apiKey'];
 } elseif ( 'appearance' === $scenario ) {
 	$html = render_shortcode( array( 'theme' => 'dark', 'accent' => '#0A84FF', 'aspect' => '16:9', 'interpolate' => 'false', 'domain' => 'auto', 'height' => '100 VH' ) );
 	$report['heights'] = array_map( 'DataTiles\\Weather\\clean_height', array( '100vh', '5vh', '480', '9999', '50%', 'calc(1px)', '' ) );

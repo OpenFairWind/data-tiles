@@ -37,6 +37,7 @@ def init_engine(app) -> None:
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
     Base.metadata.create_all(engine)
+    _add_missing_columns(engine)
     app.extensions["portal_engine"] = engine
     app.extensions["portal_sessionmaker"] = sessionmaker(engine, expire_on_commit=False, future=True)
 
@@ -45,6 +46,23 @@ def init_engine(app) -> None:
         session = g.pop("portal_db", None)
         if session is not None:
             session.close()
+
+
+#: Columns added after 0.1.0 databases were created: ``create_all`` does not alter tables.
+ADDED_COLUMNS = {
+    "api_keys": {"allowed_origin": "VARCHAR(255)", "app_id": "VARCHAR(255)"},
+}
+
+
+def _add_missing_columns(engine) -> None:
+    with engine.begin() as connection:
+        for table, columns in ADDED_COLUMNS.items():
+            present = {row[1] for row in connection.exec_driver_sql(f"PRAGMA table_info({table})")} \
+                if engine.dialect.name == "sqlite" else set(columns)
+            for name, ddl in columns.items():
+                if name not in present:
+                    connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+                    LOG.info("Added column %s.%s", table, name)
 
 
 def new_session(app=None):

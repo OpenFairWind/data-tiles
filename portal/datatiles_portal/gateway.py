@@ -19,7 +19,7 @@ from . import settings as cfg
 from . import telemetry
 from .db import get_db
 from .models import ApiKey
-from .services import KEY_PREFIX, client_ip, key_digest
+from .services import KEY_PREFIX, client_ip, key_digest, request_origin
 
 bp = Blueprint("gateway", __name__)
 
@@ -30,7 +30,7 @@ FORWARDED_RESPONSE_HEADERS = ("Content-Type", "ETag", "Cache-Control", "Last-Mod
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-    "Access-Control-Allow-Headers": "X-API-Key, Authorization, If-None-Match, Accept",
+    "Access-Control-Allow-Headers": "X-API-Key, X-App-Id, Authorization, If-None-Match, Accept",
     "Access-Control-Max-Age": "600",
 }
 
@@ -65,6 +65,8 @@ class KeyInfo:
     user_id: int
     usable: bool
     rate: int | None
+    origin: str | None = None
+    app_id: str | None = None
 
 
 _key_cache: dict[str, tuple[float, KeyInfo | None]] = {}
@@ -85,12 +87,28 @@ def lookup_key(secret: str) -> KeyInfo | None:
     if cached and now - cached[0] < KEY_CACHE_SECONDS:
         return cached[1]
     key = get_db().scalar(select(ApiKey).where(ApiKey.key_hash == digest))
-    info = KeyInfo(key.id, key.user_id, key.usable(), key.rate_limit) if key else None
+    info = KeyInfo(key.id, key.user_id, key.usable(), key.rate_limit, key.allowed_origin, key.app_id) if key else None
     with _key_cache_lock:
         if len(_key_cache) > 10_000:
             _key_cache.clear()
         _key_cache[digest] = (now, info)
     return info
+
+
+def binding_error(info: KeyInfo) -> str | None:
+    """Why the request may not use this key, or ``None``.
+
+    The key owner, signed in to the portal, may test any of their keys (the playground).
+    Origin and application bindings rely on headers that browsers set and page scripts
+    cannot forge, but that non-browser clients can; see README "Key bindings".
+    """
+    if current_user.is_authenticated and current_user.id == info.user_id:
+        return None
+    if info.origin and request_origin() != info.origin:
+        return f"This key may be used only by pages served from {info.origin}."
+    if info.app_id and request.headers.get("X-App-Id", "").strip() != info.app_id:
+        return "This key may be used only by its registered application (X-App-Id header)."
+    return None
 
 
 def presented_key() -> str | None:
@@ -170,6 +188,10 @@ def proxy(subpath: str):
             if info is None or not info.usable:
                 status = 401
                 return _deny(401, "invalid_api_key", "The API key is unknown, pending, expired, rejected, or revoked.")
+            refusal = binding_error(info)
+            if refusal:
+                status = 403
+                return _deny(403, "api_key_binding", refusal)
             key_id, user_id, access = info.id, info.user_id, "key"
             limit = info.rate if info.rate is not None else cfg.get_int(db, "api.key.rate")
             identity = f"key:{info.id}"

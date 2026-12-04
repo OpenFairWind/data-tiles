@@ -236,6 +236,35 @@ def test_station_observations_are_proxied_normalised_and_cached(tmp_path):
     assert clean["stations_include"] == "ws1\nws2"
 
 
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_api_key_setting_is_validated_and_passed_to_the_client(tmp_path):
+    report = run_harness(tmp_path, {"server_url": "https://dt.example"}, "apikey")
+    assert report["good"] == "dtk_ABCdef0123456789_-xyzXYZ"
+    assert report["bad_kept_previous"] == "dtk_ABCdef0123456789_-xyzXYZ", "an invalid key keeps the stored one"
+    assert report["errors"] == ["api_key"]
+    assert report["config_key"] == "dtk_ABCdef0123456789_-xyzXYZ"
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_tile_source_sends_the_api_key_on_every_request(tmp_path):
+    script = tmp_path / "key.mjs"
+    module = (PLUGIN / "assets/js/weather-data.js").as_uri()
+    script.write_text(f'''
+import {{ NetCDFTileSource }} from "{module}";
+const seen = [];
+const fetch = async (url, init) => {{ seen.push(init.headers); return {{ ok: true, status: 200, json: async () => ({{ products: [], frames: [] }}) }}; }};
+await new NetCDFTileSource("https://dt.example/", {{ fetch, apiKey: " dtk_abc " }}).discover();
+await new NetCDFTileSource("https://dt.example/", {{ fetch, apiKey: " dtk_abc " }}).frames("wrf5", "d01");
+await new NetCDFTileSource("https://dt.example/", {{ fetch }}).discover();
+console.log(JSON.stringify(seen));
+''', encoding="utf-8")
+    result = subprocess.run([NODE, str(script)], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [{"Accept": "application/json", "X-API-Key": "dtk_abc"},
+                                         {"Accept": "application/json", "X-API-Key": "dtk_abc"},
+                                         {"Accept": "application/json"}]
+
+
 def test_browser_never_contacts_the_sensor_network_directly():
     js = "".join(p.read_text(encoding="utf-8") for p in sorted((PLUGIN / "assets/js").glob("*.js")))
     assert "network.meteo.uniparthenope.it" not in js and "/api/public/station" not in js

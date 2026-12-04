@@ -11,12 +11,12 @@ function fill(select, values, label = v => v) {
 }
 
 function headers() {
-  const key = $('key').value.trim();
-  return key ? { 'X-API-Key': key } : {};
+  const key = $('key').value.trim(), app = $('appId').value.trim();
+  return { ...(key ? { 'X-API-Key': key } : {}), ...(app ? { 'X-App-Id': app } : {}) };
 }
 
 async function getJSON(path) {
-  const response = await fetch(path, { headers: headers(), credentials: 'omit' });
+  const response = await fetch(path, { headers: headers(), credentials: 'same-origin' });
   return response.ok ? response.json() : null;
 }
 
@@ -62,7 +62,7 @@ async function send() {
   if (!url.startsWith('/api') && !url.startsWith('/maps')) { show('body', 'Only /api and /maps paths can be tested here.'); return; }
   const started = performance.now();
   let response;
-  try { response = await fetch(url, { headers: headers(), credentials: 'omit', cache: 'no-store' }); }
+  try { response = await fetch(url, { headers: headers(), credentials: 'same-origin', cache: 'no-store' }); }
   catch (error) { show('body', `Network error: ${error.message}`); return; }
   const buffer = await response.arrayBuffer();
   const elapsed = performance.now() - started;
@@ -115,7 +115,8 @@ for (const id of ['frame', 'variable', 'z', 'x', 'y']) $(id).addEventListener('c
 $('send').addEventListener('click', send);
 $('curl').addEventListener('click', () => {
   const key = $('key').value.trim();
-  const command = `curl -sS ${key ? `-H 'X-API-Key: ${key}' ` : ''}'${location.origin}${$('url').value}'`;
+  const app = $('appId').value.trim();
+  const command = `curl -sS ${key ? `-H 'X-API-Key: ${key}' ` : ''}${app ? `-H 'X-App-Id: ${app}' ` : ''}'${location.origin}${$('url').value}'`;
   navigator.clipboard.writeText(command).then(() => { $('curl').textContent = 'Copied'; setTimeout(() => { $('curl').textContent = 'Copy as curl'; }, 1500); });
 });
 loadProducts();

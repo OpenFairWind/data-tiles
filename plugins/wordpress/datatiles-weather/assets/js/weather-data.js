@@ -14,6 +14,9 @@ export class NetCDFTileSource {
   constructor(baseUrl, options = {}) {
     this.baseUrl = String(baseUrl || "").replace(/\/+$/, "");
     this.fetch = options.fetch || globalThis.fetch.bind(globalThis);
+    // A DataTiles Portal API key, bound to this site's origin by the portal. It is visible
+    // to visitors, so the binding (not secrecy) is what keeps other sites from using it.
+    this.apiKey = String(options.apiKey || "").trim();
     this.cache = new LruCache(options.cacheSize ?? 160);
     this.inflight = new Map();
     this.provenance = null;
@@ -24,8 +27,12 @@ export class NetCDFTileSource {
     this.queue = [];
   }
 
+  headers(accept) {
+    return this.apiKey ? { Accept: accept, "X-API-Key": this.apiKey } : { Accept: accept };
+  }
+
   async discover() {
-    const r = await this.fetch(`${this.baseUrl}/api/netcdf`, { headers: { Accept: "application/json" } });
+    const r = await this.fetch(`${this.baseUrl}/api/netcdf`, { headers: this.headers("application/json") });
     if (!r.ok) throw new Error(`discovery failed: HTTP ${r.status}`);
     const body = await r.json();
     if (!body || !Array.isArray(body.products)) throw new Error("discovery response has no products list");
@@ -39,7 +46,7 @@ export class NetCDFTileSource {
   async frames(product, domain, date) {
     const enc = encodeURIComponent;
     const q = date ? `?date=${enc(date)}` : "";
-    const r = await this.fetch(`${this.baseUrl}/api/netcdf/${enc(product)}/${enc(domain)}/frames${q}`, { headers: { Accept: "application/json" } });
+    const r = await this.fetch(`${this.baseUrl}/api/netcdf/${enc(product)}/${enc(domain)}/frames${q}`, { headers: this.headers("application/json") });
     if (r.status === 404) return { date: date || null, frames: [] };
     if (!r.ok) throw new Error(`frame listing failed: HTTP ${r.status}`);
     const body = await r.json();
@@ -92,7 +99,7 @@ export class NetCDFTileSource {
 
   async request(q) {
     const url = tileUrl(this.baseUrl, q);
-    const r = await this.fetch(url, { headers: { Accept: DNT1_MEDIA_TYPE } });
+    const r = await this.fetch(url, { headers: this.headers(DNT1_MEDIA_TYPE) });
     if (r.status === 404) return null;
     if (!r.ok) {
       let detail = "";

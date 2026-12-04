@@ -20,6 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 function default_settings(): array {
 	return array(
 		'server_url'          => '',
+		'api_key'             => '',
 		'title'               => 'DataTiles Weather',
 		'default_layer'       => 'wind',
 		'default_domain'      => '',
@@ -237,6 +238,16 @@ function sanitize_settings( $input ): array {
 		$out['server_url'] = $previous['server_url'];
 	}
 
+	// A DataTiles Portal key (dtk_ + URL-safe base64). Browsers receive it, so the
+	// portal binds it to this site's origin; an empty value sends no key.
+	$key = trim( (string) ( $input['api_key'] ?? '' ) );
+	if ( '' === $key || preg_match( '/^dtk_[A-Za-z0-9_-]{16,128}$/', $key ) ) {
+		$out['api_key'] = $key;
+	} else {
+		add_settings_error( OPTION, 'api_key', __( 'The API key must be a DataTiles Portal key starting with dtk_.', 'datatiles-weather' ) );
+		$out['api_key'] = $previous['api_key'];
+	}
+
 	$out['title']          = clean_text( $input['title'] ?? $out['title'] );
 	$out['default_layer']  = preg_match( TOKEN_PATTERN, (string) ( $input['default_layer'] ?? '' ) ) ? (string) $input['default_layer'] : 'wind';
 	$domain                = trim( (string) ( $input['default_domain'] ?? '' ) );
@@ -362,6 +373,11 @@ function render_settings_page(): void {
 					<th scope="row"><label for="dtw-server"><?php esc_html_e( 'DataTiles server URL', 'datatiles-weather' ); ?></label></th>
 					<td><input id="dtw-server" class="regular-text code" type="url" name="<?php echo esc_attr( $name( 'server_url' ) ); ?>" value="<?php echo esc_attr( $s['server_url'] ); ?>" placeholder="https://datatiles.example.org">
 					<p class="description"><?php esc_html_e( 'Base URL of the DataTiles Online Delivery server. Its DATATILES_CORS_ORIGINS must allow this site\'s origin.', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-key"><?php esc_html_e( 'API key', 'datatiles-weather' ); ?></label></th>
+					<td><input id="dtw-key" class="regular-text code" type="text" autocomplete="off" spellcheck="false" name="<?php echo esc_attr( $name( 'api_key' ) ); ?>" value="<?php echo esc_attr( $s['api_key'] ); ?>" placeholder="dtk_…">
+					<p class="description"><?php esc_html_e( 'Optional key issued by a DataTiles Portal, sent in the X-API-Key header of every request. Visitors\' browsers receive it, so request it for this site\'s origin: the portal refuses it on other sites. Leave empty for anonymous access.', 'datatiles-weather' ); ?></p></td>
 				</tr>
 				<tr>
 					<th scope="row"><label for="dtw-domain"><?php esc_html_e( 'Default model domain', 'datatiles-weather' ); ?></label></th>
