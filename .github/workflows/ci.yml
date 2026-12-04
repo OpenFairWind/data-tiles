@@ -66,6 +66,8 @@ jobs:
           node --check plugins/leaflet/datatiles-leaflet.js
           node --check plugins/openlayers/datatiles-openlayers.js
           node --check plugins/google-maps/datatiles-google-maps.js
+          for f in plugins/wordpress/datatiles-weather/assets/js/*.js plugins/wordpress/datatiles-weather/blocks/weather-map/editor.js; do node --check "$f"; done
+          python plugins/wordpress/build.py --check
       - name: Verify live-rendering contracts
         run: python -m pytest tests/test_profile.py tests/test_surface.py tests/test_documentation.py
 
@@ -110,10 +112,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e '.[server,test]'
           python -m pip install -e './store[test]'
+          python -m pip install -e './portal[test]'
       - name: Compile optional component sources
-        run: python -m compileall -q server store
+        run: python -m compileall -q server store portal
       - name: Test server and Store contracts
-        run: python -m pytest -q server/tests store/tests
+        run: python -m pytest -q server/tests store/tests portal/tests
 
   containers:
     name: Server container and Compose
@@ -126,10 +129,12 @@ jobs:
           mkdir -p server/data server/cache
           docker compose --file server/docker-compose.yml config --quiet
           DATATILES_STORE_SECRET_KEY=ci-only-secret DATATILES_STORE_ADMIN_PASSWORD=ci-only-password docker compose --file store/docker-compose.yml config --quiet
+          docker compose --file portal/docker-compose.yml config --quiet
       - name: Build server and Store images
         run: |
           docker build --tag datatiles-server:ci --file server/Dockerfile .
           docker build --tag datatiles-store:ci store
+          docker build --tag datatiles-portal:ci --file portal/Dockerfile .
       - name: Verify non-root runtimes and health endpoints
         run: |
           server_id=$(docker run --detach --publish 127.0.0.1:8080:8080 --env DATATILES_WORKERS=2 datatiles-server:ci)

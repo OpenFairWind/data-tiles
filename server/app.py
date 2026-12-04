@@ -20,14 +20,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from PIL import Image
 from datatiles.store import DataTiles, DataTilesError
-from .netcdf import (OUTPUT_CRS, RESAMPLING, SOURCE_CRS, NetCDFTileError, archive_frames,
-                     archive_path, load_products, netcdf_tile)
+from .netcdf import (NODATA_RULE, OUTPUT_CRS, RESAMPLING, SOURCE_CRS, NetCDFTileError, archive_day_frames,
+                     archive_domains, archive_path, latest_archive_date, load_products, netcdf_tile)
 
 DATA_DIR = Path(os.environ.get("DATATILES_DATA_DIR", "/data"))
 LAYERS_FILE = Path(os.environ.get("DATATILES_LAYERS", "/config/layers.json"))
 CACHE_DIR = Path(os.environ.get("DATATILES_CACHE_DIR", "/cache"))
 NETCDF_ROOT = Path(os.environ.get("DATATILES_NETCDF_ROOT", "/netcdf"))
 NETCDF_PRODUCTS_FILE = Path(os.environ.get("DATATILES_NETCDF_PRODUCTS", "/config/netcdf-products.json"))
+RUNTIME_CONFIG_FILE = Path(os.environ.get("DATATILES_RUNTIME_CONFIG", "/config/runtime.json"))
 NETCDF_TILE_SIZE = int(os.environ.get("DATATILES_NETCDF_TILE_SIZE", "256"))
 PUBLIC_BASE = os.environ.get("DATATILES_PUBLIC_BASE", "").rstrip("/")
 RENDER_THREADS = max(1, int(os.environ.get("DATATILES_RENDER_THREADS", str(min(8, (os.cpu_count() or 2) * 2)))))
@@ -35,7 +36,7 @@ MAX_INFLIGHT_RENDERS = max(RENDER_THREADS, int(os.environ.get("DATATILES_MAX_INF
 MAX_ELEMENTS = 16_777_216
 MAX_HEADER_BYTES = 1_048_576
 
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
 CACHE_LOCK_STRIPES = 1024
 
 render_executor = ThreadPoolExecutor(max_workers=RENDER_THREADS, thread_name_prefix="datatiles-render")
@@ -81,6 +82,28 @@ def load_layers() -> dict[str, Any]:
 
 def load_netcdf_products() -> dict[str, tuple[str, ...]]:
     return load_products(NETCDF_PRODUCTS_FILE)
+
+
+def load_runtime_config() -> dict[str, Any]:
+    """Read the optional operator runtime configuration; a missing file means no overrides."""
+    if not RUNTIME_CONFIG_FILE.exists():
+        return {}
+    value = json.loads(RUNTIME_CONFIG_FILE.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise RuntimeError("runtime configuration must be a JSON object")
+    root = value.get("netcdf_root")
+    if root is not None and (not isinstance(root, str) or not Path(root).is_absolute()):
+        raise RuntimeError("runtime netcdf_root must be an absolute path")
+    return value
+
+
+def netcdf_root() -> Path:
+    """Return the NetCDF archive root, honouring a runtime ``netcdf_root`` override."""
+    try:
+        root = load_runtime_config().get("netcdf_root")
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(503, f"runtime configuration unavailable: {exc}") from exc
+    return Path(root) if root else NETCDF_ROOT
 
 
 def canonical_json(value: Any) -> str:
@@ -188,6 +211,7 @@ def readyz():
     try:
         load_layers()
         load_netcdf_products()
+        load_runtime_config()
     except (OSError, ValueError, RuntimeError) as exc:
         raise HTTPException(503, f"layer configuration unavailable: {exc}") from exc
     return {"status": "ready"}
@@ -211,10 +235,27 @@ def datasets():
 
 @app.get("/api/netcdf")
 def netcdf_products():
+    """List configured products, variables, and archive domains without enumerating frames."""
     products = load_netcdf_products()
     return {"products": [{"id": name, "variables": list(variables),
-                           "frames": archive_frames(NETCDF_ROOT, name)}
+                           "domains": archive_domains(netcdf_root(), name)}
                           for name, variables in products.items()]}
+
+
+@app.get("/api/netcdf/{product}/{domain}/frames")
+def netcdf_frames(product: str, domain: str, date: str | None = None):
+    """List the frames of one archive day; without ``date``, the latest populated day."""
+    try:
+        products = load_netcdf_products()
+        if product not in products:
+            raise HTTPException(404, f"NetCDF product {product!r} is not configured")
+        if domain not in archive_domains(netcdf_root(), product):
+            raise HTTPException(404, f"NetCDF domain {domain!r} has no archive")
+        day = date if date is not None else latest_archive_date(netcdf_root(), product, domain)
+        frames = archive_day_frames(netcdf_root(), product, domain, day) if day else []
+    except NetCDFTileError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"product": product, "domain": domain, "date": day, "frames": frames}
 
 
 @app.get("/api/netcdf/{product}/{domain}/{stamp}/tiles/{z}/{x}/{y}")
@@ -226,7 +267,7 @@ def netcdf_scientific_tile(product: str, domain: str, stamp: str, z: int, x: int
             raise HTTPException(404, f"NetCDF product {product!r} is not configured")
         if variable not in products[product]:
             raise HTTPException(404, f"variable {variable!r} is not configured for product {product!r}")
-        source = archive_path(NETCDF_ROOT, product, domain, stamp)
+        source = archive_path(netcdf_root(), product, domain, stamp)
         if not source.is_file():
             raise HTTPException(404, "NetCDF frame not found")
         tile = netcdf_tile(source, variable, z, x, y, tile_size=NETCDF_TILE_SIZE, compression=compression)
@@ -238,10 +279,12 @@ def netcdf_scientific_tile(product: str, domain: str, stamp: str, z: int, x: int
     headers = {
         "ETag": etag,
         "Cache-Control": "public, max-age=60",
-        "Access-Control-Expose-Headers": "ETag, DataTiles-Source-CRS, DataTiles-Output-CRS, DataTiles-Algorithm",
+        "Access-Control-Expose-Headers": "ETag, DataTiles-Source-CRS, DataTiles-Output-CRS, DataTiles-Algorithm, "
+                                         "DataTiles-Nodata-Rule",
         "DataTiles-Source-CRS": SOURCE_CRS,
         "DataTiles-Output-CRS": OUTPUT_CRS,
         "DataTiles-Algorithm": RESAMPLING,
+        "DataTiles-Nodata-Rule": NODATA_RULE,
     }
     if etag_matches(request, etag):
         return Response(status_code=304, headers=headers)

@@ -36,6 +36,7 @@ jobs:
           python -m pip install --upgrade pip build twine
           python -m pip install -e '.[demo,test,integrity,drm,server,utils]'
           python -m pip install -e './store[test]'
+          python -m pip install -e './portal[test]'
       - name: Validate tag and release metadata
         if: github.ref_type == 'tag'
         env:
@@ -58,14 +59,16 @@ jobs:
           PY
       - name: Run release quality gates
         run: |
-          python -m compileall -q src tests server store utils
+          python -m compileall -q src tests server store portal utils
           python -m pytest --cov=datatiles --cov-branch --cov-report=term-missing
-          python -m pytest -q server/tests store/tests
+          python -m pytest -q server/tests store/tests portal/tests
           python utils/meteouniparthenope2datatiles.py --help
           node --check plugins/common/datatiles-client.js
           node --check plugins/leaflet/datatiles-leaflet.js
           node --check plugins/openlayers/datatiles-openlayers.js
           node --check plugins/google-maps/datatiles-google-maps.js
+          for f in plugins/wordpress/datatiles-weather/assets/js/*.js plugins/wordpress/datatiles-weather/blocks/weather-map/editor.js; do node --check "$f"; done
+          python plugins/wordpress/build.py --check
       - name: Build and smoke-test reference server container
         run: |
           cp server/layers.example.json server/layers.json
@@ -74,6 +77,7 @@ jobs:
           DATATILES_STORE_SECRET_KEY=release-validation-secret DATATILES_STORE_ADMIN_PASSWORD=release-validation-password docker compose --file store/docker-compose.yml config --quiet
           docker build --tag datatiles-server:release --file server/Dockerfile .
           docker build --tag datatiles-store:release store
+          docker build --tag datatiles-portal:release --file portal/Dockerfile .
           server_id=$(docker run --detach --publish 127.0.0.1:8080:8080 --env DATATILES_WORKERS=2 datatiles-server:release)
           store_id=$(docker run --detach --publish 127.0.0.1:8081:8080 --env DATATILES_STORE_SECRET_KEY=release-validation-secret --env DATATILES_STORE_ADMIN_PASSWORD=release-validation-password datatiles-store:release)
           trap 'docker logs "$server_id"; docker logs "$store_id"; docker rm --force "$server_id" "$store_id"' EXIT
@@ -93,7 +97,7 @@ jobs:
         run: |
           python -m build
           python -m twine check dist/*
-          tar --create --gzip --file dist/components.tar.gz plugins server store utils docs/online-delivery.md docs/specification-revision-9-addendum.md
+          tar --create --gzip --file dist/components.tar.gz plugins portal server store utils docs/online-delivery.md docs/specification-revision-9-addendum.md
           cd dist
           sha256sum datatiles-* components.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@v5

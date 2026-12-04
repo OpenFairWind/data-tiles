@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+{% set titles = {400: 'Bad request', 403: 'Not allowed', 404: 'Not found', 410: 'Link expired', 429: 'Too many requests', 500: 'Server error', 503: 'Unavailable'} %}
+<div class="py-5 text-center">
+  <div class="display-5 fw-bold text-primary">{{ code }}</div>
+  <h1 class="h4">{{ titles.get(code, 'Error') }}</h1>
+  {% if description %}<p class="text-body-secondary">{{ description }}</p>{% endif %}
+  <a class="btn btn-outline-primary" href="{{ url_for('public.index') }}">Back to the map</a>
+</div>
+{% endblock %}

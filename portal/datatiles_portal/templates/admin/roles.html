@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Roles · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<h1 class="h3 dt-hero mb-3">Roles</h1>
+<p class="text-body-secondary">Two roles exist in this release. Assign them to users on the user page.</p>
+<div class="table-responsive"><table class="table small align-middle">
+  <thead><tr><th>Role</th><th>Description</th><th>Permissions</th></tr></thead>
+  <tbody>{% for role in roles %}<tr><td><strong>{{ role.name }}</strong></td><td>{{ role.description }}</td>
+    <td>{% for p in role.permission_set()|sort %}<span class="badge text-bg-secondary me-1" title="{{ permissions.get(p, '') }}">{{ p }}</span>{% endfor %}</td></tr>{% endfor %}</tbody>
+</table></div>
+<h2 class="h6 mt-4">Permission reference</h2>
+<dl class="row small">{% for name, text in permissions.items() %}<dt class="col-sm-3"><code>{{ name }}</code></dt><dd class="col-sm-9">{{ text }}</dd>{% endfor %}</dl>
+{% endblock %}

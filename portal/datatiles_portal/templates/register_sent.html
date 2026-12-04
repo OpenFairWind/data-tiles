@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Check your e-mail · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center"><div class="col-md-8 col-lg-6">
+  <h1 class="h3 dt-hero mb-3">Check your e-mail</h1>
+  <p>If <strong>{{ email }}</strong> can be used here, a message with a link {% if reset %}to reset your password{% else %}to confirm the address and choose a password{% endif %} is on its way. The link is valid for {{ site['auth.verification.hours'] }} hours and can be used once.</p>
+  <p class="small text-body-secondary">Nothing arrived? Check the spam folder, wait a few minutes, or ask the service administrators.</p>
+  <a class="btn btn-outline-primary" href="{{ url_for('auth.login') }}">Go to sign-in</a>
+</div></div>
+{% endblock %}

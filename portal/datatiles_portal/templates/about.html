@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}About · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center"><div class="col-lg-9">
+  <h1 class="h3 dt-hero mb-3">About this service</h1>
+  <p>{{ site['site.tagline'] }}</p>
+  <p>This portal is the public front end of a DataTiles Online Delivery server. The server reads NetCDF products from an operational archive and returns, for each requested map tile, the stored numeric values sampled on the Web Mercator grid. The portal adds accounts, API keys, request quotas, and monitoring. It never changes the values it forwards.</p>
+  <h2 class="h5 mt-4">What the map shows</h2>
+  <ul>
+    <li><strong>Sampling (server):</strong> for every tile pixel centre, the nearest source grid cell (EPSG:4326 source, EPSG:3857 output). There is no interpolation, smoothing, or unit conversion.</li>
+    <li><strong>Colouring (browser):</strong> a linear palette between the minimum and maximum shown in the legend. Changing the palette or range changes only colours.</li>
+    <li><strong>Readout:</strong> the value under the cursor is the stored value of the sampled cell, with the unit declared by the source file.</li>
+    <li><strong>Context layer:</strong> the optional OpenStreetMap background is a third-party map shown for orientation only.</li>
+  </ul>
+  <h2 class="h5 mt-4">Limitations</h2>
+  <p>Products are numerical model outputs with finite resolution and known and unknown errors. The archive layout includes forecast valid times that may lie in the future. This service is an uncertified research aid: it is <strong>not for navigation</strong>, not an official chart or warning service, and must not be the sole basis for safety decisions.</p>
+</div></div>
+{% endblock %}

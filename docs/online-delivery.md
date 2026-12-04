@@ -2,7 +2,7 @@
 
 The Online Delivery profile adds network publication without changing the scientific identity of a DataTiles tile. The same canonical `(z,x,y,{dimensions})` address MAY be exposed as a scientific representation for client-side portrayal and as one or more server-rendered portrayals.
 
-The reference server additionally supports direct, on-demand derivation of DNT1 numeric tiles from explicitly configured NetCDF archive frames. This transport extension does not make a NetCDF source a DataTiles container. A service using it MUST constrain variables through an allowlist, MUST identify the source and output CRSs and the sampling algorithm, MUST preserve nodata and units, MUST reject implicit selection of non-spatial dimensions, and MUST expose the result as scientific data rather than a portrayal. The reference path and derivation contract are documented in `server/README.md`; `demo/netcdf-archive` exercises it with a checksum-locked Meteo@UniParthenope archive frame.
+The reference server additionally supports direct, on-demand derivation of DNT1 numeric tiles from explicitly configured NetCDF archive frames. This transport extension does not make a NetCDF source a DataTiles container. A service using it MUST constrain variables through an allowlist, MUST identify the source and output CRSs and the sampling algorithm, MUST preserve nodata and units (the reference server names its masking rule in `DataTiles-Nodata-Rule`), MUST reject implicit selection of non-spatial dimensions, and MUST expose the result as scientific data rather than a portrayal. The reference path and derivation contract are documented in `server/README.md`; `demo/netcdf-archive` exercises it with a checksum-locked Meteo@UniParthenope archive frame.
 
 ## Rendering modes
 
@@ -40,12 +40,15 @@ The reference implementation additionally exposes:
 - `GET /healthz` process liveness and `GET /readyz` layer-configuration readiness;
 - `GET /metrics` per-worker Prometheus text metrics;
 - `GET /api/datasets` available container identifiers;
-- `GET /api/netcdf` configured NetCDF products, variables, and archive frames;
+- `GET /api/netcdf` configured NetCDF products, variables, and archive domains;
+- `GET /api/netcdf/{product}/{domain}/frames?date={YYYYMMDD}` frame times of one archive day, defaulting to the most recent populated day;
 - `GET /api/netcdf/{product}/{domain}/{time}/tiles/{z}/{x}/{y}?variable={name}` on-demand numeric DNT1 derivation from one configured archive frame;
 - `GET /maps` published-layer discovery and `GET /maps/{layer}` layer detail with the canonical portrayal digest;
 - `GET /maps/{layer}/dimensions` fixed and declared dimensions;
 - `GET /maps/{layer}/times` declared `valid_time` values;
 - `GET /maps/{layer}/legend.json` and `legend.png` machine- and human-displayable palette legends.
+
+The optional [DataTiles Portal](../portal/README.md) places accounts, API keys, per-client quotas, request logging, and an administration dashboard in front of these resources. It forwards response bodies unchanged and portrays DNT1 tiles only in the browser.
 
 These convenience resources describe the reference implementation; they do not enlarge the normative minimum endpoint set above. FastAPI also publishes generated OpenAPI and interactive documentation at `/openapi.json` and `/docs`.
 

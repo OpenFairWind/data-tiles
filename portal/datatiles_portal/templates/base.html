@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en" data-bs-theme="{{ theme.mode }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="{{ theme.primary }}">
+  <meta name="description" content="{{ site['site.tagline'] }}">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>{% block title %}{{ site['site.name'] }}{% endblock %}</title>
+  <link rel="manifest" href="{{ url_for('public.manifest') }}">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='bootstrap.min.css') }}">
+  <style>
+    :root, [data-bs-theme] {
+      --dt-primary: {{ theme.primary }}; --dt-primary-rgb: {{ theme.primary_rgb }};
+      --dt-secondary: {{ theme.secondary }}; --dt-success: {{ theme.success }}; --dt-danger: {{ theme.danger }};
+      --dt-warning: {{ theme.warning }}; --dt-info: {{ theme.info }};
+      --dt-body-bg: {{ theme.body_bg }}; --dt-body-text: {{ theme.body_text }}; --dt-card-bg: {{ theme.card_bg }};
+      --dt-border: {{ theme.border }}; --dt-navbar-bg: {{ theme.navbar_bg }}; --dt-navbar-text: {{ theme.navbar_text }};
+      --dt-topbar-bg: {{ theme.topbar_bg }}; --dt-footer-bg: {{ theme.footer_bg }}; --dt-footer-text: {{ theme.footer_text }};
+      --dt-font: {{ theme.font_stack|safe }}; --dt-radius: {{ theme.radius }};
+    }
+  </style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %}">
+<a class="visually-hidden-focusable dt-skip" href="#main">Skip to content</a>
+<div class="dt-topbar" aria-hidden="true"></div>
+<nav class="navbar navbar-expand-lg dt-navbar sticky-top border-bottom" aria-label="Main menu">
+  <div class="container-fluid px-3 px-lg-4">
+    <a class="navbar-brand d-flex align-items-center gap-2 me-lg-4" href="{{ url_for('public.index') }}">
+      {% if has_logo %}<img class="dt-logo" src="{{ url_for('public.logo') }}" alt="">{% endif %}
+      <span class="lh-sm"><span class="dt-brand-name">{{ site['site.name'] }}</span>
+        {% if site['site.tagline'] %}<small class="dt-tagline d-none d-xl-block">{{ site['site.tagline'] }}</small>{% endif %}</span>
+    </a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainMenu"
+            aria-controls="mainMenu" aria-expanded="false" aria-label="Open menu"><span class="navbar-toggler-icon"></span></button>
+    <div class="collapse navbar-collapse" id="mainMenu">
+      <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+        <li class="nav-item"><a class="nav-link {% if request.endpoint == 'public.index' %}active{% endif %}" href="{{ url_for('public.index') }}">Browse data</a></li>
+        <li class="nav-item"><a class="nav-link {% if request.endpoint == 'public.api_guide' %}active{% endif %}" href="{{ url_for('public.api_guide') }}">API</a></li>
+        {% if can('keys.own') %}
+        <li class="nav-item dropdown">
+          <a class="nav-link dropdown-toggle {% if request.blueprint == 'account' %}active{% endif %}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">My account</a>
+          <ul class="dropdown-menu">
+            <li><a class="dropdown-item" href="{{ url_for('account.keys') }}">API keys</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('account.playground') }}">Playground</a></li>
+            <li><hr class="dropdown-divider"></li>
+            <li><a class="dropdown-item" href="{{ url_for('account.profile') }}">Profile &amp; password</a></li>
+          </ul>
+        </li>
+        {% endif %}
+        {% if can('logs.view') or can('users.manage') or can('keys.manage') %}
+        <li class="nav-item dropdown">
+          <a class="nav-link dropdown-toggle {% if request.blueprint == 'admin' and request.endpoint != 'admin.settings_page' %}active{% endif %}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">Administration</a>
+          <ul class="dropdown-menu">
+            {% if can('logs.view') %}<li><a class="dropdown-item" href="{{ url_for('admin.dashboard') }}">Dashboard</a></li>{% endif %}
+            {% if can('users.manage') %}<li><a class="dropdown-item" href="{{ url_for('admin.users') }}">Users</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('admin.roles') }}">Roles</a></li>{% endif %}
+            {% if can('keys.manage') %}<li><a class="dropdown-item" href="{{ url_for('admin.keys') }}">API key requests</a></li>{% endif %}
+            {% if can('logs.view') %}<li><hr class="dropdown-divider"></li><li><h6 class="dropdown-header">Logs</h6></li>
+            <li><a class="dropdown-item" href="{{ url_for('admin.logs') }}">Request log</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('admin.audit_log') }}">Audit trail</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('admin.outbox') }}">Mail outbox</a></li>{% endif %}
+          </ul>
+        </li>
+        {% endif %}
+        {% if can('settings.manage') %}
+        <li class="nav-item dropdown">
+          <a class="nav-link dropdown-toggle {% if request.endpoint == 'admin.settings_page' %}active{% endif %}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">Settings</a>
+          <ul class="dropdown-menu">
+            {% for key, label in settings_pages.items() %}<li><a class="dropdown-item" href="{{ url_for('admin.settings_page', page=key) }}">{{ label }}</a></li>{% endfor %}
+          </ul>
+        </li>
+        {% endif %}
+        <li class="nav-item"><a class="nav-link {% if request.endpoint == 'public.about' %}active{% endif %}" href="{{ url_for('public.about') }}">About</a></li>
+      </ul>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        {% if current_user.is_authenticated %}
+          <span class="small text-body-secondary text-truncate dt-user" title="{{ current_user.username }}">{{ current_user.display_name or current_user.username }}</span>
+          <form method="post" action="{{ url_for('auth.logout') }}" class="m-0"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm btn-outline-secondary" type="submit">Sign out</button></form>
+        {% else %}
+          <a class="btn btn-sm btn-outline-primary" href="{{ url_for('auth.login', next=request.full_path if request.method == 'GET' else None) }}">Sign in</a>
+          {% if registration_open %}<a class="btn btn-sm btn-primary" href="{{ url_for('auth.register') }}">Request API access</a>{% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</nav>
+<div class="dt-toasts position-fixed top-0 end-0 p-3" aria-live="polite">
+{% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}
+  <div class="alert alert-{{ category if category in ['success','danger','warning','info'] else 'info' }} alert-dismissible shadow-sm" role="status">{{ message }}
+    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button></div>
+{% endfor %}{% endwith %}
+</div>
+<main id="main" class="{% block main_class %}container py-4{% endblock %}">{% block content %}{% endblock %}</main>
+{% block footer %}
+<footer class="dt-footer">
+  <div class="container d-flex flex-column flex-md-row gap-2 justify-content-between py-3 small">
+    <span>{{ site['site.name'] }} · DataTiles Portal {{ portal_version }}</span>
+    <strong>{{ site['site.footer'] }}</strong>
+  </div>
+</footer>
+{% endblock %}
+<div id="dt-offline" class="dt-offline d-none" role="status">You are offline. Cached pages remain available; data requests need a connection.</div>
+<script src="{{ url_for('static', filename='bootstrap.bundle.min.js') }}"></script>
+<script src="{{ url_for('static', filename='pwa.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

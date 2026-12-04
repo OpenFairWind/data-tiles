@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Request log · {{ site['site.name'] }}{% endblock %}
+{% block main_class %}container-fluid px-3 px-lg-4 py-4{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 dt-hero mb-0">Request log</h1>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.logs_csv', **args) }}">Export CSV</a>
+</div>
+<form class="card card-body mb-3" method="get">
+  <div class="row g-2 small">
+    <div class="col-6 col-md-3 col-xl-2"><label class="form-label mb-0" for="since">From (UTC)</label><input class="form-control form-control-sm" type="datetime-local" id="since" name="since" value="{{ args.since }}"></div>
+    <div class="col-6 col-md-3 col-xl-2"><label class="form-label mb-0" for="until">To (UTC)</label><input class="form-control form-control-sm" type="datetime-local" id="until" name="until" value="{{ args.until }}"></div>
+    <div class="col-4 col-md-2 col-xl-1"><label class="form-label mb-0" for="status">Status</label>
+      <select class="form-select form-select-sm" id="status" name="status">{% for v, l in [('', 'any'), ('2', '2xx'), ('3', '3xx'), ('4', '4xx'), ('5', '5xx'), ('401', '401'), ('404', '404'), ('422', '422'), ('429', '429'), ('502', '502')] %}<option value="{{ v }}" {% if args.status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="col-4 col-md-2 col-xl-1"><label class="form-label mb-0" for="kind">Type</label>
+      <select class="form-select form-select-sm" id="kind" name="kind">{% for v in ['', 'tile', 'discovery', 'docs', 'other'] %}<option value="{{ v }}" {% if args.kind == v %}selected{% endif %}>{{ v or 'any' }}</option>{% endfor %}</select></div>
+    <div class="col-4 col-md-2 col-xl-1"><label class="form-label mb-0" for="access">Access</label>
+      <select class="form-select form-select-sm" id="access" name="access">{% for v in ['', 'anonymous', 'ui', 'key'] %}<option value="{{ v }}" {% if args.access == v %}selected{% endif %}>{{ v or 'any' }}</option>{% endfor %}</select></div>
+    <div class="col-6 col-md-3 col-xl-1"><label class="form-label mb-0" for="product">Product</label><input class="form-control form-control-sm" id="product" name="product" value="{{ args.product }}"></div>
+    <div class="col-6 col-md-3 col-xl-1"><label class="form-label mb-0" for="variable">Variable</label><input class="form-control form-control-sm" id="variable" name="variable" value="{{ args.variable }}"></div>
+    <div class="col-6 col-md-3 col-xl-1"><label class="form-label mb-0" for="ip">Client IP</label><input class="form-control form-control-sm" id="ip" name="ip" value="{{ args.ip }}"></div>
+    <div class="col-6 col-md-3 col-xl-1"><label class="form-label mb-0" for="user">User</label><input class="form-control form-control-sm" id="user" name="user" value="{{ args.user }}"></div>
+    <div class="col-6 col-md-3 col-xl-1"><label class="form-label mb-0" for="slow">Slower than ms</label><input class="form-control form-control-sm" id="slow" name="slow" value="{{ args.slow }}" inputmode="numeric"></div>
+    <div class="col-6 col-md-3 col-xl-2"><label class="form-label mb-0" for="path">Path contains</label><input class="form-control form-control-sm" id="path" name="path" value="{{ args.path }}"></div>
+    <div class="col-12 col-xl-auto d-flex align-items-end gap-2"><button class="btn btn-sm btn-primary">Filter</button><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.logs') }}">Reset</a></div>
+  </div>
+</form>
+<p class="small text-body-secondary">{{ total }} matching requests{% if total %} · average {{ '%.1f'|format(summary[1] or 0) }} ms · slowest {{ '%.0f'|format(summary[2] or 0) }} ms · {{ ((summary[3] or 0) / 1048576)|round(1) }} MiB sent{% endif %}. Times are UTC.</p>
+<div class="table-responsive"><table class="table table-sm table-hover small align-middle">
+  <thead><tr><th>Time</th><th>Status</th><th>Path</th><th class="d-none d-md-table-cell">Type</th><th class="text-end">ms</th><th class="text-end d-none d-md-table-cell">Bytes</th><th class="d-none d-lg-table-cell">Client</th><th class="d-none d-lg-table-cell">Access</th></tr></thead>
+  <tbody>{% for row in rows %}<tr>
+    <td class="text-nowrap">{{ row.ts|utc }}</td>
+    <td><span class="badge {% if row.status >= 500 %}text-bg-danger{% elif row.status >= 400 %}text-bg-warning{% elif row.status >= 300 %}text-bg-secondary{% else %}text-bg-success{% endif %}">{{ row.status }}</span></td>
+    <td class="dt-mono" title="{{ row.user_agent }}">{{ row.path }}{% if row.query %}<span class="text-body-secondary">?{{ row.query }}</span>{% endif %}</td>
+    <td class="d-none d-md-table-cell">{{ row.kind }}</td>
+    <td class="text-end">{{ '%.0f'|format(row.duration_ms) }}</td>
+    <td class="text-end d-none d-md-table-cell">{{ '{:,}'.format(row.bytes_out) }}</td>
+    <td class="d-none d-lg-table-cell">{{ row.client_ip }}</td>
+    <td class="d-none d-lg-table-cell">{{ row.access }}{% if row.user_id %} · {{ users.get(row.user_id, row.user_id) }}{% endif %}{% if row.key_id %} · key #{{ row.key_id }}{% endif %}</td>
+  </tr>{% else %}<tr><td colspan="8" class="text-body-secondary">No requests match.</td></tr>{% endfor %}</tbody>
+</table></div>
+{% if pages > 1 %}<nav><ul class="pagination pagination-sm">
+  {% set query = args.to_dict() %}
+  {% if page > 1 %}{% set _ = query.update({'page': page - 1}) %}<li class="page-item"><a class="page-link" href="{{ url_for('admin.logs', **query) }}">Newer</a></li>{% endif %}
+  <li class="page-item disabled"><span class="page-link">{{ page }} / {{ pages }}</span></li>
+  {% if page < pages %}{% set _ = query.update({'page': page + 1}) %}<li class="page-item"><a class="page-link" href="{{ url_for('admin.logs', **query) }}">Older</a></li>{% endif %}
+</ul></nav>{% endif %}
+{% endblock %}

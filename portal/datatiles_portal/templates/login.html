@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Sign in · {{ site['site.name'] }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center"><div class="col-sm-10 col-md-7 col-lg-5">
+  <h1 class="h3 dt-hero mb-4">Sign in</h1>
+  <div class="card shadow-sm"><div class="card-body p-4">
+    {% if site['auth.local.enabled'] == '1' %}
+    <form method="post" class="vstack gap-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ next }}">
+      <div><label class="form-label" for="username">E-mail (user name)</label>
+        <input class="form-control" id="username" name="username" autocomplete="username" required autofocus></div>
+      <div><label class="form-label" for="password">Password</label>
+        <input class="form-control" id="password" name="password" type="password" autocomplete="current-password" required></div>
+      <div class="form-check"><input class="form-check-input" type="checkbox" id="remember" name="remember" value="1">
+        <label class="form-check-label" for="remember">Keep me signed in on this device</label></div>
+      <button class="btn btn-primary w-100" type="submit">Sign in</button>
+      <div class="d-flex justify-content-between small">
+        <a href="{{ url_for('auth.forgot') }}">Forgot password?</a>
+        {% if registration_open %}<a href="{{ url_for('auth.register') }}">Create an account</a>{% endif %}
+      </div>
+    </form>
+    {% endif %}
+    {% if providers %}
+      {% if site['auth.local.enabled'] == '1' %}<div class="text-center text-body-secondary small my-3">or</div>{% endif %}
+      <div class="vstack gap-2">{% for p in providers %}
+        <a class="btn btn-outline-secondary" href="{{ url_for('auth.sso_start', provider=p.id) }}">Continue with {{ p.label }}</a>{% endfor %}</div>
+    {% endif %}
+  </div></div>
+</div></div>
+{% endblock %}

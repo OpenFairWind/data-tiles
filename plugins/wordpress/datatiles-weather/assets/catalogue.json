@@ -1,0 +1,98 @@
+{
+  "profile": "datatiles-weather-catalogue-v2",
+  "description": "Default client-side portrayal recipes. Models list their domains from coarsest to finest with the data zoom at which each reaches its native grid resolution (maxZoom); layers name a model and the server variable(s), with palettes expressed in the stored unit.",
+  "models": [
+    {"id": "wrf5", "label": "WRF", "domains": [{"id": "d01", "maxZoom": 4}, {"id": "d02", "maxZoom": 5}, {"id": "d03", "maxZoom": 7}]},
+    {"id": "ww33", "label": "WaveWatch III", "domains": [{"id": "d01", "maxZoom": 4}, {"id": "d02", "maxZoom": 6}, {"id": "d03", "maxZoom": 7}]},
+    {"id": "rms3", "label": "ROMS", "domains": [{"id": "d03", "maxZoom": 9}]},
+    {"id": "wcm3", "label": "WaComM", "domains": [{"id": "d03", "maxZoom": 9}]},
+    {"id": "aiq3", "label": "aiq3", "domains": [{"id": "d03", "maxZoom": 9}]}
+  ],
+  "layers": [
+    {
+      "id": "wind", "label": "Wind", "icon": "wind", "kind": "vector", "product": "wrf5", "u": "U10M", "v": "V10M",
+      "unit": "m s-1", "quantity": "10 m wind speed and direction",
+      "palette": [[0, "#3b4b8c"], [3, "#3f7fb5"], [6, "#3fae9b"], [9, "#6cc35a"], [12, "#e3d34a"], [15, "#f39a3b"], [18, "#e0523a"], [22, "#b02a5b"], [27, "#6e2a8a"], [33, "#e8e0f0"]]
+    },
+    {
+      "id": "temperature", "label": "Temperature", "icon": "thermometer", "kind": "scalar", "product": "wrf5", "variable": "T2C",
+      "unit": "degC", "quantity": "2 m air temperature",
+      "palette": [[-30, "#e6e6ff"], [-20, "#8f6bd6"], [-10, "#3b5fc1"], [0, "#3fa3d8"], [8, "#4cc3a6"], [15, "#a6d65a"], [22, "#f2d24b"], [28, "#f39236"], [34, "#dc3e2f"], [42, "#8c1d3f"]],
+      "isolines": {"interval": 2, "base": 0, "default": false}
+    },
+    {
+      "id": "pressure", "label": "Pressure", "icon": "gauge", "kind": "scalar", "product": "wrf5", "variable": "SLP",
+      "unit": "hPa", "quantity": "Sea-level pressure",
+      "palette": [[960, "#5b2a86"], [990, "#3b6fb6"], [1005, "#5fb6a8"], [1013, "#d9e6c3"], [1020, "#f1c26a"], [1035, "#d0643a"], [1050, "#8c2a2a"]],
+      "isolines": {"interval": 4, "base": 0, "default": true}
+    },
+    {
+      "id": "humidity", "label": "Humidity", "icon": "droplet", "kind": "scalar", "product": "wrf5", "variable": "RH2",
+      "unit": "%", "quantity": "2 m relative humidity",
+      "palette": [[0, "#a0662f"], [30, "#d9b36b"], [50, "#e7e3b8"], [70, "#7cc3a9"], [85, "#3a8fbf"], [100, "#24468f"]]
+    },
+    {
+      "id": "clouds", "label": "Clouds", "icon": "cloud", "kind": "scalar", "product": "wrf5", "variable": "CLDFRA_TOTAL",
+      "unit": "%", "quantity": "Total cloud fraction",
+      "note": "The source declares the unit % but stores fraction-like values in [0, 1]; values are displayed exactly as stored.",
+      "palette": [[0, "#1f3b57"], [0.3, "#4b6a85"], [0.6, "#9fb4c4"], [1, "#f2f5f7"]]
+    },
+    {
+      "id": "rain", "label": "Rain", "icon": "rain", "kind": "scalar", "product": "wrf5", "variable": "DELTA_RAIN",
+      "unit": "mm", "quantity": "Rain increment as declared by the source",
+      "palette": [[0, "#2b3a4a00"], [0.2, "#5fa8d3"], [2, "#2f7fc1"], [5, "#3cb371"], [10, "#f2d24b"], [20, "#f0703a"], [40, "#c0265e"]]
+    },
+    {
+      "id": "waves", "label": "Waves", "icon": "wave", "kind": "scalar", "product": "ww33", "variable": "hs",
+      "unit": "m", "quantity": "Significant wave height", "validRange": [0, 100],
+      "note": "Land cells in the source hold the NetCDF default fill value 9.97e36, which differs from the declared _FillValue; values outside the source's CF valid_min/valid_max [0, 100] m are treated as missing.",
+      "palette": [[0, "#2a3b8f"], [0.5, "#2f78b8"], [1, "#34a6b4"], [2, "#5cc27a"], [3, "#d9d24a"], [4, "#f08a3a"], [6, "#d33b3b"], [9, "#7a2a8a"]]
+    },
+    {
+      "id": "wave-period", "label": "Wave period", "icon": "wave", "kind": "scalar", "product": "ww33", "variable": "period",
+      "unit": "s", "quantity": "Mean wave period", "validRange": [0, 100],
+      "note": "Values outside [0, 100] s, including the NetCDF default fill value stored on land, are treated as missing.",
+      "palette": [[0, "#1d2f6f"], [3, "#2f78b8"], [5, "#34a6b4"], [7, "#5cc27a"], [9, "#d9d24a"], [12, "#f08a3a"], [16, "#c8354a"]]
+    },
+    {
+      "id": "currents", "label": "Currents", "icon": "current", "kind": "vector", "product": "rms3", "u": "uSurface", "v": "vSurface",
+      "unit": "m s-1", "quantity": "Surface current speed and direction", "particleScale": 12,
+      "palette": [[0, "#102a54"], [0.1, "#1f5f99"], [0.25, "#2a9bb5"], [0.5, "#63c28a"], [0.75, "#d8d24a"], [1, "#f08a3a"], [1.5, "#c8354a"]]
+    },
+    {
+      "id": "sea-temperature", "label": "Sea temperature", "icon": "thermometer", "kind": "scalar", "product": "rms3", "variable": "tempSurface",
+      "unit": "degC", "quantity": "Sea surface temperature",
+      "palette": [[10, "#2b2f8f"], [14, "#2f6fb8"], [18, "#34a6b4"], [21, "#8cc96a"], [24, "#f2d24b"], [27, "#f08a3a"], [30, "#c8354a"]],
+      "isolines": {"interval": 0.5, "base": 0, "default": false}
+    },
+    {
+      "id": "salinity", "label": "Salinity", "icon": "droplet", "kind": "scalar", "product": "rms3", "variable": "saltSurface",
+      "unit": "", "quantity": "Sea surface salinity",
+      "note": "The source declares no unit for salinity; values are displayed as stored.",
+      "palette": [[36, "#2b2f8f"], [37, "#2f78b8"], [37.5, "#34a6b4"], [38, "#d9d24a"], [38.5, "#f08a3a"], [39, "#c8354a"]]
+    },
+    {
+      "id": "sea-level", "label": "Sea level", "icon": "wave", "kind": "scalar", "product": "rms3", "variable": "zeta",
+      "unit": "m", "quantity": "Free-surface elevation",
+      "palette": [[-0.6, "#2b2f8f"], [-0.3, "#2f78b8"], [0, "#e8ecef"], [0.3, "#f08a3a"], [0.6, "#c8354a"]]
+    },
+    {
+      "id": "water-quality", "label": "Water quality", "icon": "particles", "kind": "scalar", "product": "wcm3", "variable": "sfconc",
+      "unit": "1", "quantity": "Surface concentration (sfconc)",
+      "note": "Concentration declared dimensionless (\"1\") by the source; zero is transparent.",
+      "palette": [[0, "#00000000"], [0.5, "#9fd3c700"], [1, "#9fd3c7"], [10, "#f2d24b"], [50, "#f08a3a"], [100, "#c8354a"], [260, "#6e2a8a"]]
+    },
+    {
+      "id": "aiq3-concentration", "label": "aiq3 concentration", "icon": "particles", "kind": "scalar", "product": "aiq3", "variable": "sfconc",
+      "unit": "1", "quantity": "Surface concentration (sfconc, aiq3)", "validRange": [0, 1000000],
+      "note": "Land cells hold the NetCDF default fill value 9.97e36; values outside [0, 1e6] are treated as missing. Zero is transparent.",
+      "palette": [[0, "#00000000"], [0.5, "#9fd3c700"], [1, "#9fd3c7"], [10, "#f2d24b"], [50, "#f08a3a"], [100, "#c8354a"], [260, "#6e2a8a"]]
+    },
+    {
+      "id": "aiq3-class", "label": "aiq3 class", "icon": "layers", "kind": "scalar", "product": "aiq3", "variable": "class_predict",
+      "unit": "1", "quantity": "Predicted class (class_predict, aiq3)", "categorical": true, "sparse": true, "validRange": [0, 1000],
+      "note": "Categorical, sparse point predictions shown per stored cell without interpolation; visible at high zoom.",
+      "palette": [[0, "#2e9d5b"], [1, "#e3c34a"], [2, "#e0773a"], [3, "#c8354a"]]
+    }
+  ]
+}

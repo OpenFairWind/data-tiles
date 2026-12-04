@@ -1,0 +1,56 @@
+# Reference deployment: the portal is the only published service; the tile server is internal.
+#   cd portal && NETCDF_ARCHIVE=/path/to/archive docker compose up --build
+# Products to serve are seeded from ./netcdf-products.seed.json on first start and then
+# edited under Settings ▸ Paths.
+name: datatiles-portal
+services:
+  datatiles-portal:
+    build:
+      context: ..
+      dockerfile: portal/Dockerfile
+    image: datatiles-portal:0.1.0
+    ports:
+      - "${PORTAL_PORT:-8080}:8080"
+    environment:
+      PORTAL_UPSTREAM_URL: "http://datatiles-server:8080"
+      PORTAL_SEED_DIR: "/seed"
+      # Set to 1 when the portal is served over HTTPS (normally behind a TLS proxy).
+      PORTAL_SESSION_COOKIE_SECURE: "${PORTAL_SESSION_COOKIE_SECURE:-0}"
+      # Optional; when empty a random password is written to /data/state/admin-password.txt.
+      PORTAL_ADMIN_PASSWORD: "${PORTAL_ADMIN_PASSWORD:-}"
+    volumes:
+      - portal-state:/data/state
+      - portal-config:/config
+      - ./netcdf-products.seed.json:/seed/netcdf-products.json:ro
+      - ${NETCDF_ARCHIVE:-./archive}:/netcdf:ro
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  datatiles-server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: datatiles-server:1.4.0
+    depends_on:
+      - datatiles-portal
+    expose:
+      - "8080"
+    environment:
+      DATATILES_NETCDF_ROOT: "/netcdf"
+      DATATILES_NETCDF_PRODUCTS: "/config/netcdf-products.json"
+      DATATILES_RUNTIME_CONFIG: "/config/runtime.json"
+      DATATILES_CORS_ORIGINS: "*"
+      DATATILES_WORKERS: "4"
+      DATATILES_RENDER_THREADS: "4"
+      DATATILES_MAX_INFLIGHT_RENDERS: "8"
+    volumes:
+      - portal-config:/config:ro
+      - ${NETCDF_ARCHIVE:-./archive}:/netcdf:ro
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  portal-state:
+  portal-config:
