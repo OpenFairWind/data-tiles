@@ -3,23 +3,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import sys
 from pathlib import Path
 
+from ._cli_logging import configure_cli_logging
 from .store import DataTiles, DataTilesError
 
 LOGGER = logging.getLogger(__name__)
-
-
-def _configure_output_logging() -> None:
-    """Keep CLI records on stdout, including when main() is called in-process."""
-    for handler in list(LOGGER.handlers):
-        LOGGER.removeHandler(handler)
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(logging.Formatter("%(message)s"))
-    LOGGER.addHandler(handler)
-    LOGGER.setLevel(logging.INFO)
-    LOGGER.propagate = False
 
 
 def coords(items: list[str]) -> dict[str, str]:
@@ -83,7 +72,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _configure_output_logging()
+    configure_cli_logging()
     args = parser().parse_args(argv)
     try:
         if args.command == "init":
@@ -144,5 +133,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
     raise SystemExit(main())

@@ -25,6 +25,11 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def matches(path: Path, record: dict) -> bool:
+    """Return whether a file has the locked byte count and SHA-256 digest."""
+    return path.is_file() and path.stat().st_size == record["bytes"] and sha256(path) == record["sha256"]
+
+
 def acquire(root: Path, cache: Path, timeout: float) -> list[Path]:
     """Install verified sources under the server's normative archive layout."""
     records = json.loads(LOCK.read_text(encoding="utf-8"))["sources"]
@@ -33,12 +38,12 @@ def acquire(root: Path, cache: Path, timeout: float) -> list[Path]:
         target = root / Path(record["archive_path"])
         cached = cache / Path(record["url"]).name
         target.parent.mkdir(parents=True, exist_ok=True)
-        if target.is_file() and sha256(target) == record["sha256"]:
+        if matches(target, record):
             LOGGER.info("Verified existing archive frame %s", target)
             outputs.append(target)
             continue
         downloaded = False
-        if cached.is_file() and sha256(cached) == record["sha256"]:
+        if matches(cached, record):
             LOGGER.info("Reusing checksum-matched local source %s", cached)
             source = cached
         else:
@@ -50,8 +55,8 @@ def acquire(root: Path, cache: Path, timeout: float) -> list[Path]:
                 LOGGER.info("Downloading %s", record["url"])
                 with urllib.request.urlopen(record["url"], timeout=timeout) as response, source.open("wb") as output:
                     shutil.copyfileobj(response, output)
-                if sha256(source) != record["sha256"]:
-                    raise RuntimeError(f"checksum mismatch for {record['url']}")
+                if not matches(source, record):
+                    raise RuntimeError(f"size or checksum mismatch for {record['url']}")
             except Exception:
                 source.unlink(missing_ok=True)
                 raise
@@ -60,8 +65,8 @@ def acquire(root: Path, cache: Path, timeout: float) -> list[Path]:
         staging = Path(name)
         try:
             shutil.copyfile(source, staging)
-            if sha256(staging) != record["sha256"]:
-                raise RuntimeError(f"checksum mismatch while installing {target}")
+            if not matches(staging, record):
+                raise RuntimeError(f"size or checksum mismatch while installing {target}")
             os.replace(staging, target)
         finally:
             staging.unlink(missing_ok=True)

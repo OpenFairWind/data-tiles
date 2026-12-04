@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import html
 import importlib.resources
 import json
+import math
 import logging
 import mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,8 +13,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .store import DataTiles, DataTilesError
+from . import __version__
+from ._cli_logging import configure_cli_logging
 from .profile import parse_point, profile_csv, profile_svg, sample_profile
-from .analysis import contours, point_values, query_areas, stored_vector_features, surface_grid
+from .analysis import (VectorVariableNotFound, contours, point_values, query_areas, stored_vector_features,
+                       surface_grid)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -48,11 +53,42 @@ def _coordinates(query: dict[str, list[str]], dimensions: set[str]) -> dict[str,
     return result
 
 
+def _center_component(values: list[str], index: int) -> str:
+    """Return a finite numeric centre component for safe template substitution."""
+    try:
+        value = float(values[index])
+    except (IndexError, ValueError):
+        return "0"
+    return repr(value) if math.isfinite(value) else "0"
+
+
+def render_playground(template: str, collection: str, metadata: dict[str, str]) -> str:
+    """Substitute collection metadata into the playground template without markup or script injection."""
+    center = metadata.get("center", "0,0,0").split(",")
+    script_literal = json.dumps(collection, ensure_ascii=True).replace("</", "<\\/")
+    return (template.replace("'__COLLECTION__'", script_literal)
+            .replace("__TITLE__", html.escape(metadata.get("name", collection)))
+            .replace("'__CENTER_LON__'", "'" + _center_component(center, 0) + "'")
+            .replace("'__CENTER_LAT__'", "'" + _center_component(center, 1) + "'"))
+
+
 def handler_for(path: Path):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "DataTiles/0.20"
+        server_version = f"DataTiles/{__version__}"
 
         def do_GET(self) -> None:
+            try:
+                self._get()
+            except (BrokenPipeError, ConnectionResetError):
+                LOGGER.debug("client closed connection during %s", self.path)
+            except Exception:  # noqa: BLE001 - convert unexpected faults into a JSON 500 response
+                LOGGER.exception("unhandled error while serving %s", self.path)
+                try:
+                    _json(self, 500, {"code": "InternalServerError", "description": "unexpected server error"})
+                except OSError:
+                    pass
+
+        def _get(self) -> None:
             parsed = urlparse(self.path); parts = [unquote(p) for p in parsed.path.split("/") if p]
             with DataTiles(path,read_only=True) as store:
                 metadata = dict(store.db.execute("SELECT name,value FROM metadata"))
@@ -69,11 +105,8 @@ def handler_for(path: Path):
                                   {"rel":"data","href":"/collections","type":"application/json"},
                                   {"rel":"service-desc","href":"/api","type":"application/vnd.oai.openapi+json;version=3.0"}]})
                 if parts in (["demo","profile"],["playground"]):
-                    html=importlib.resources.files("datatiles").joinpath("profile-demo.html").read_text()
-                    center=metadata.get("center","0,0,0").split(",")
-                    html=(html.replace("__COLLECTION__",collection).replace("__TITLE__",metadata.get("name",collection))
-                          .replace("__CENTER_LON__",center[0]).replace("__CENTER_LAT__",center[1]))
-                    return _body(self,200,html,"text/html; charset=utf-8")
+                    template=importlib.resources.files("datatiles").joinpath("profile-demo.html").read_text(encoding="utf-8")
+                    return _body(self,200,render_playground(template,collection,metadata),"text/html; charset=utf-8")
                 if parts == ["conformance"]: return _json(self, 200, {"conformsTo": CONFORMANCE})
                 if parts == ["api"]: return _json(self, 200, self.openapi(collection, dims))
                 summary = {"id": collection, "title": metadata.get("name", collection),
@@ -136,6 +169,7 @@ def handler_for(path: Path):
                         variable="ports" if parts[-1]=="ports" else "openseamap_items"
                         result=stored_vector_features(store,bounds,variable=variable,zoom=int(query["zoom"][0]) if "zoom" in query else None)
                         return _json(self,200,result,"application/geo+json")
+                    except VectorVariableNotFound as exc:return _json(self,404,{"code":"NotFound","description":str(exc)})
                     except (DataTilesError,ValueError) as exc:return _json(self,400,{"code":"InvalidParameterValue","description":str(exc)})
                 if parts == ["collections",collection,"surface"]:
                     query=parse_qs(parsed.query)
@@ -196,7 +230,7 @@ def handler_for(path: Path):
                       {"name":"tileRow", "in":"path", "required":True, "schema":{"type":"integer","minimum":0}}]
             params += [{"name":d["name"], "in":"query", "required":bool(d["required"]),
                        "schema":{"type":"string"}, "description":d["description"] or d["extent_kind"]} for d in dims]
-            return {"openapi":"3.0.3", "info":{"title":"DataTiles OGC API","version":"0.20.0"},
+            return {"openapi":"3.0.3", "info":{"title":"DataTiles OGC API","version":__version__},
                     "paths":{f"/collections/{collection}/tiles/WebMercatorQuad/{{tileMatrix}}/{{tileCol}}/{{tileRow}}":{
                         "get":{"parameters":params, "responses":{"200":{"description":"tile"},"404":{"description":"not found"}}}},
                         f"/collections/{collection}/profile":{"get":{"parameters":[
@@ -221,11 +255,13 @@ def handler_for(path: Path):
                         f"/collections/{collection}/release":{"get":{"responses":{"200":{"description":"immutable product release identity"}}}},
                         f"/collections/{collection}/fair":{"get":{"responses":{"200":{"description":"principle-level FAIR publication assessment"}}}}}}
 
-        def log_message(self, fmt: str, *args: object) -> None: pass
+        def log_message(self, fmt: str, *args: object) -> None:
+            LOGGER.debug("%s - %s", self.address_string(), fmt % args)
     return Handler
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_cli_logging()
     p = argparse.ArgumentParser(prog="datatiles-serve")
     p.add_argument("file", type=Path); p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=8080)
     args = p.parse_args(argv)
@@ -244,5 +280,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
     raise SystemExit(main())

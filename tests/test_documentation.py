@@ -154,3 +154,17 @@ def test_python_software_uses_logging_instead_of_print():
             if direct_print or direct_stream_write:
                 offenders.append(str(path.relative_to(ROOT)))
     assert offenders == []
+
+
+def test_documented_demo_workspace_resolves_the_tracked_ports_resource(tmp_path):
+    import pytest
+    from datatiles.demo import load_demo_ports
+    config=json.loads((ROOT/"demo/from-gaeta-to-maratea/config.json").read_text(encoding="utf-8"))
+    protocol=(ROOT/"docs/reproducibility.md").read_text(encoding="utf-8")
+    assert "cp demo/from-gaeta-to-maratea/config.json data/gaeta-to-maratea/config.json" in protocol
+    assert "--config data/config.json" not in protocol
+    workspace=ROOT/"data/gaeta-to-maratea"
+    assert (workspace/config["ports_resource"]).resolve()==(ROOT/"resources/ports.json").resolve()
+    misplaced=tmp_path/"config.json"
+    with pytest.raises(FileNotFoundError, match="relative to the configuration directory"):
+        load_demo_ports(misplaced, config)

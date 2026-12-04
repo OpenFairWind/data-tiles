@@ -10,6 +10,7 @@ import threading
 import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -34,15 +35,27 @@ MAX_INFLIGHT_RENDERS = max(RENDER_THREADS, int(os.environ.get("DATATILES_MAX_INF
 MAX_ELEMENTS = 16_777_216
 MAX_HEADER_BYTES = 1_048_576
 
+SERVER_VERSION = "1.3.0"
+CACHE_LOCK_STRIPES = 1024
+
 render_executor = ThreadPoolExecutor(max_workers=RENDER_THREADS, thread_name_prefix="datatiles-render")
 render_slots = asyncio.Semaphore(MAX_INFLIGHT_RENDERS)
-_lock_guard = threading.Lock()
-_cache_locks: dict[str, threading.Lock] = {}
+# A fixed pool of striped locks coalesces identical cache misses without the
+# unbounded growth of one retained lock per distinct cache key.
+_cache_locks = tuple(threading.Lock() for _ in range(CACHE_LOCK_STRIPES))
 _metrics_lock = threading.Lock()
 _metrics = {"requests": 0, "renders": 0, "cache_hits": 0, "cache_misses": 0, "rejections": 0,
             "render_seconds": 0.0, "inflight": 0}
 
-app = FastAPI(title="DataTiles Online Reference Server", version="1.2.0")
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    try:
+        yield
+    finally:
+        render_executor.shutdown(wait=True, cancel_futures=True)
+
+
+app = FastAPI(title="DataTiles Online Reference Server", version=SERVER_VERSION, lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[x for x in os.environ.get("DATATILES_CORS_ORIGINS", "*").split(",")],
@@ -129,9 +142,19 @@ def content_media(store: DataTiles, coordinates: dict[str, Any]) -> str:
 def _cache_lock(key: str) -> threading.Lock:
     # Per-process request coalescing prevents a burst of identical cache misses
     # from rendering the same tile concurrently. Cross-process duplication is
-    # harmless because cache writes are atomic.
-    with _lock_guard:
-        return _cache_locks.setdefault(key, threading.Lock())
+    # harmless because cache writes are atomic. Keys are SHA-256 hex digests.
+    return _cache_locks[int(key[:8], 16) % CACHE_LOCK_STRIPES]
+
+
+def etag_matches(request: Request, etag: str) -> bool:
+    """Evaluate If-None-Match with RFC 9110 weak comparison, lists, and ``*``."""
+    header = request.headers.get("if-none-match")
+    if not header:
+        return False
+    if header.strip() == "*":
+        return True
+    opaque = etag.removeprefix("W/")
+    return any(candidate.strip().removeprefix("W/") == opaque for candidate in header.split(","))
 
 
 def _atomic_write(path: Path, body: bytes) -> None:
@@ -141,18 +164,13 @@ def _atomic_write(path: Path, body: bytes) -> None:
     os.replace(tmp, path)
 
 
-@app.on_event("shutdown")
-def shutdown_executor() -> None:
-    render_executor.shutdown(wait=True, cancel_futures=True)
-
-
 @app.get("/")
 def landing(request: Request):
     if "text/html" in request.headers.get("accept", ""):
         return HTMLResponse((Path(__file__).with_name("netcdf-preview.html")).read_text(encoding="utf-8"))
     return {
         "title": "DataTiles Online Reference Server",
-        "version": "1.2.0",
+        "version": SERVER_VERSION,
         "render_threads_per_worker": RENDER_THREADS,
         "max_inflight_renders_per_worker": MAX_INFLIGHT_RENDERS,
         "links": [{"rel": "layers", "href": "/maps"}, {"rel": "datasets", "href": "/api/datasets"},
@@ -225,7 +243,7 @@ def netcdf_scientific_tile(product: str, domain: str, stamp: str, z: int, x: int
         "DataTiles-Output-CRS": OUTPUT_CRS,
         "DataTiles-Algorithm": RESAMPLING,
     }
-    if request.headers.get("if-none-match") == etag:
+    if etag_matches(request, etag):
         return Response(status_code=304, headers=headers)
     return Response(tile.body, media_type="application/vnd.datatiles.dnt1", headers=headers)
 
@@ -243,7 +261,7 @@ def scientific_tile(dataset: str, z: int, x: int, y: int, request: Request):
         raise HTTPException(400, str(exc)) from exc
     headers = {"Cache-Control": "public, max-age=300", "Access-Control-Expose-Headers": "ETag"}
     headers["ETag"] = '"' + hashlib.sha256(blob).hexdigest() + '"'
-    if request.headers.get("if-none-match") == headers["ETag"]:
+    if etag_matches(request, headers["ETag"]):
         return Response(status_code=304, headers=headers)
     return Response(blob, media_type=media if "/" in media else "application/octet-stream", headers=headers)
 
@@ -303,7 +321,7 @@ def legend_png(layer: str):
     pixels = np.stack([np.interp(positions, stop_values, colors[:, channel]) for channel in range(4)], axis=1)
     pixels = np.repeat(np.rint(pixels)[None, :, :], height, axis=0).astype(np.uint8)
     out = io.BytesIO()
-    Image.fromarray(pixels, mode="RGBA").save(out, "PNG", compress_level=6)
+    Image.fromarray(pixels).save(out, "PNG", compress_level=6)
     return Response(out.getvalue(), media_type="image/png")
 
 
@@ -374,7 +392,7 @@ async def rendered_tile(layer: str, z: int, x: int, y: int, fmt: str, request: R
     cache = CACHE_DIR / key[:2] / f"{key}.{fmt}"
     immutable = key_obj["dataset_release"] not in {"mutable", "latest", None}
     headers = {"ETag": f'"{key}"', "Cache-Control": ("public, max-age=31536000, immutable" if immutable else "public, max-age=60")}
-    if request.headers.get("if-none-match") == headers["ETag"]:
+    if etag_matches(request, headers["ETag"]):
         return Response(status_code=304, headers=headers)
 
     if cache.exists():
@@ -384,7 +402,7 @@ async def rendered_tile(layer: str, z: int, x: int, y: int, fmt: str, request: R
     metric("cache_misses")
     try:
         await asyncio.wait_for(render_slots.acquire(), timeout=0.05)
-    except TimeoutError as exc:
+    except (asyncio.TimeoutError, TimeoutError) as exc:  # distinct classes on Python 3.10
         metric("rejections")
         raise HTTPException(503, "render capacity exhausted", headers={"Retry-After": "1"}) from exc
     metric("inflight", 1)
@@ -515,6 +533,8 @@ def render_scalar(decoded: dict[str, Any], portrayal: dict[str, Any], fmt: str) 
     if len(shape) < 2:
         raise HTTPException(422, "scalar portrayal needs a 2-D tile")
     height, width = shape[-2], shape[-1]
+    if math.prod(shape[:-2]) != 1:
+        raise HTTPException(422, "scalar portrayal needs a single 2-D slice; leading dimensions must have length 1")
     stops = portrayal.get("palette")
     if not stops:
         raise HTTPException(422, "portrayal palette is required")
@@ -537,7 +557,7 @@ def render_scalar(decoded: dict[str, Any], portrayal: dict[str, Any], fmt: str) 
     rgba[invalid] = (0, 0, 0, 0)
     pixels = np.clip(np.rint(rgba), 0, 255).astype(np.uint8).reshape(height, width, 4)
 
-    image = Image.fromarray(pixels, mode="RGBA")
+    image = Image.fromarray(pixels)  # an (H, W, 4) uint8 array is RGBA
     out = io.BytesIO()
     if fmt == "webp":
         image.save(out, "WEBP", lossless=True, method=4)

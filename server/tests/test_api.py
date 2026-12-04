@@ -34,7 +34,7 @@ def test_discovery_render_cache_and_conditionals(tmp_path, monkeypatch):
     assert "DataTiles · direct NetCDF delivery" in html
     assert "location.protocol==='file:'" in html
     assert "Start the demo server at http://127.0.0.1:8080" in html
-    assert client.get("/", headers={"Accept": "application/json"}).json()["version"] == "1.2.0"
+    assert client.get("/", headers={"Accept": "application/json"}).json()["version"] == service.SERVER_VERSION
     assert client.get("/healthz").status_code == 200
     assert client.get("/readyz").status_code == 200
     listing = client.get("/maps").json()["layers"]
@@ -106,3 +106,20 @@ def test_configured_netcdf_archive_serves_numeric_tiles(tmp_path, monkeypatch):
     plain = client.get("/api/netcdf/wrf5/d01/20260907Z1200/tiles/0/0/0",
                        params={"variable": "T2C", "compression": "none"})
     assert plain.status_code == 200 and decode_numeric_tile(plain.content).shape == (8, 8)
+
+
+def test_if_none_match_accepts_lists_weak_validators_and_wildcard(tmp_path, monkeypatch):
+    client, _ = configured_service(tmp_path, monkeypatch)
+    url = "/api/datasets/weather/tiles/0/0/0"
+    etag = client.get(url, params={"variable": "air_temperature"}).headers["etag"]
+    for header in (f'"other", {etag}', f"W/{etag}", "*"):
+        response = client.get(url, params={"variable": "air_temperature"}, headers={"If-None-Match": header})
+        assert response.status_code == 304, header
+    assert client.get(url, params={"variable": "air_temperature"},
+                      headers={"If-None-Match": '"other"'}).status_code == 200
+
+
+def test_cache_coalescing_locks_are_bounded():
+    first = service._cache_lock("0" * 64)
+    assert first is service._cache_lock("0" * 64)
+    assert len({id(service._cache_lock(f"{index:064x}")) for index in range(5000)}) <= service.CACHE_LOCK_STRIPES

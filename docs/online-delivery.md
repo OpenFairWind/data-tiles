@@ -87,7 +87,7 @@ A compact `dimensions` value is fixed. An object-valued dimension describes an e
 
 A rendered tile cache key MUST depend on dataset release identity, layer/published-view identity, canonical dimension selection, z/x/y, canonical portrayal digest, output format, and any output parameters affecting pixels. Immutable releases SHOULD use strong ETags and long-lived immutable cache control.
 
-The reference implementation uses canonical, sorted JSON and SHA-256 for portrayal and cache identities. It writes cache objects atomically, coalesces identical misses inside each process, returns `304 Not Modified` for a matching `If-None-Match`, and uses a 300-second cache lifetime for unchanged scientific payloads. Its portrayal cache is safe to share among worker processes, although a reverse-proxy or CDN cache is preferable for larger replicated deployments.
+The reference implementation uses canonical, sorted JSON and SHA-256 for portrayal and cache identities. It writes cache objects atomically, coalesces identical misses inside each process, returns `304 Not Modified` when `If-None-Match` matches under RFC 9110 weak comparison (validator lists, `W/` validators, and `*` are accepted), and uses a 300-second cache lifetime for unchanged scientific payloads. Its portrayal cache is safe to share among worker processes, although a reverse-proxy or CDN cache is preferable for larger replicated deployments.
 
 ## Performance and concurrency requirements
 
@@ -105,7 +105,7 @@ The reference implementation runs Gunicorn/Uvicorn worker processes and a bounde
 
 ## Scientific and portrayal limits
 
-The scientific endpoint returns the stored payload with its declared content media type and does not portray, resample, classify, fuse, or transform it. The current server portrayal renderer accepts DNT1 scalar arrays with a two-dimensional shape, the ten integer/float dtypes supported by DNT1, `none` or `zlib` compression, and at most 16,777,216 elements. It applies the header's scale and offset, makes nodata and non-finite values transparent, interpolates configured RGBA palette stops, and encodes lossless PNG or WebP. It rejects unsupported payloads, compression, malformed headers, excess elements, palettes, and formats explicitly.
+The scientific endpoint returns the stored payload with its declared content media type and does not portray, resample, classify, fuse, or transform it. The current server portrayal renderer accepts DNT1 scalar arrays holding a single two-dimensional slice (leading dimensions of length 1 only; stacked slices are rejected rather than implicitly selected), the ten integer/float dtypes supported by DNT1, `none` or `zlib` compression, and at most 16,777,216 elements. It applies the header's scale and offset, makes nodata and non-finite values transparent, interpolates configured RGBA palette stops, and encodes lossless PNG or WebP. It rejects unsupported payloads, compression, malformed headers, excess elements, palettes, and formats explicitly.
 
 Consequently, the current reference portrayal renderer does not portray vector tiles, classify scientific values, reproject or resample arrays, or resolve partial/nearest dimension selections. Such capabilities require separately declared algorithms and provenance. Tile paths use XYZ coordinates at the HTTP boundary while stored Web Mercator rows remain TMS.
 

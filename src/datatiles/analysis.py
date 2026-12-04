@@ -10,6 +10,10 @@ from .profile import CLASS_COLORS, _resolve_variable, _sample_numeric
 from .store import DataTiles, DataTilesError
 
 
+class VectorVariableNotFound(DataTilesError):
+    """The requested tiled-vector variable is absent from the container."""
+
+
 def _valid_bbox(bbox: tuple[float,float,float,float]) -> tuple[float,float,float,float]:
     if len(bbox)!=4 or not all(math.isfinite(v) for v in bbox): raise DataTilesError("bbox values must be finite")
     west,south,east,north=bbox
@@ -162,7 +166,7 @@ def stored_vector_features(store: DataTiles, bbox: tuple[float,float,float,float
     west,south,east,north=_valid_bbox(bbox)
     matches=store.find_coordinate_sets({"variable":variable})
     matches=[item for item in matches if store.content_profile(item)["data_type"]=="vector"]
-    if not matches:raise DataTilesError(f"vector variable not found: {variable}")
+    if not matches:raise VectorVariableNotFound(f"vector variable not found: {variable}")
     if len(matches)>1:raise DataTilesError(f"vector variable {variable!r} has multiple coordinate sets")
     set_id=matches[0]; coordinates=store.coordinate_set_values(set_id)
     profile=store.content_profile(set_id)

@@ -7,8 +7,10 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from datatiles.server import handler_for
-from datatiles import DataTiles
+import re
+
+from datatiles.server import handler_for, render_playground
+from datatiles import DataTiles, __version__
 from test_profile import _profile_store
 
 
@@ -77,3 +79,37 @@ def test_collection_identifiers_are_url_encoded(tmp_path):
             assert status==200 and value["id"]==path.stem
             assert all(" " not in link["href"] for link in value["links"])
         finally: server.shutdown(); thread.join(timeout=5); server.server_close()
+
+
+def test_playground_scripts_are_complete_and_openapi_version_tracks_package(service):
+    base,collection=service
+    with urllib.request.urlopen(base+"/playground") as response:
+        html=response.read().decode()
+    assert html.rstrip().endswith("</html>")
+    script="".join(re.findall(r"<script>(.*?)</script>",html,re.DOTALL))
+    for name in set(re.findall(r"\b(load[A-Z]\w*)\(\);",script)):
+        assert re.search(rf"(function {name}\(|\b{name}=(async\s*)?\()",script), name
+    assert get_json(base+"/api")[2]["info"]["version"]==__version__
+
+
+def test_playground_substitution_escapes_metadata():
+    template="<h1>__TITLE__</h1><script>const collection='__COLLECTION__';Number('__CENTER_LON__');Number('__CENTER_LAT__')</script>"
+    rendered=render_playground(template,"a'b</script>",{"name":"<img src=x onerror=alert(1)>","center":"14.5,alert(1),9"})
+    assert "<img" not in rendered and "&lt;img" in rendered
+    assert "</script>'" not in rendered and "'a'b" not in rendered
+    assert "Number('14.5')" in rendered and "Number('0')" in rendered
+
+
+def test_missing_vector_variable_is_not_found(tmp_path):
+    path=tmp_path/"empty.datatiles"
+    with DataTiles(path,create=True) as store:
+        store.add_dimension("variable","text")
+        store.put(0,0,0,b"{}",{"variable":"metadata_only"},xyz=True,data_type="vector",
+                  media_type="application/geo+json",encoding="GeoJSON")
+    server=ThreadingHTTPServer(("127.0.0.1",0),handler_for(path))
+    thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+    try:
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/collections/empty/ports?bbox=-1,-1,1,1")
+        assert caught.value.code==404
+    finally: server.shutdown(); thread.join(timeout=5); server.server_close()

@@ -6,6 +6,7 @@ import logging
 import sqlite3
 import sys
 from pathlib import Path
+from ._cli_logging import configure_cli_logging
 
 from .integrity import (
     IntegrityError, build_manifest, create_signature_envelope, envelope_from_stored_signature,
@@ -34,6 +35,7 @@ def _dump(value, output: str | None = None):
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_cli_logging()
     p = argparse.ArgumentParser(prog="datatiles-integrity", description="Create and verify DataTiles integrity manifests and optional Ed25519 signatures")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -99,5 +101,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
     raise SystemExit(main())
