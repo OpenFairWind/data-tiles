@@ -22,7 +22,7 @@ function render_block( array $attributes ): string {
 
 /**
  * Shortcode handler: [datatiles_weather layer="wind" lat="40.8" lon="14.25" zoom="5" height="620|100vh" aspect="16/9"
- * domain="auto|d01" time="20261204Z1200" particles="true" interpolate="true" theme="auto|system|light|dark" accent="#0a84ff" title="…"].
+ * domain="auto|d01" time="20261204Z1200" particles="true" interpolate="true" theme="auto|system|light|dark" accent="#0a84ff" stations="realtime|timeline|off" title="…"].
  *
  * @param array<string,string>|string $atts Shortcode attributes.
  */
@@ -41,6 +41,7 @@ function render_shortcode( $atts ): string {
 			'theme'       => '',
 			'accent'      => '',
 			'aspect'      => '',
+			'stations'    => '',
 			'title'       => '',
 		),
 		is_array( $atts ) ? $atts : array(),
@@ -78,6 +79,9 @@ function build_config( array $a ): array {
 		$look['accent'] = clean_color( $a['accent'] );
 	}
 	$cat = catalogue();
+	$st_attr  = $a['stations'] ?? '';
+	$st_on    = (bool) $s['stations_enabled'] && '' !== $s['stations_url'] && 'off' !== $st_attr;
+	$st_mode  = in_array( $st_attr, STATION_MODES, true ) ? $st_attr : $s['stations_mode'];
 
 	return array(
 		'serverUrl'    => $s['server_url'],
@@ -99,6 +103,16 @@ function build_config( array $a ): array {
 		'interpolate'  => (bool) $interp,
 		'fullscreen'   => 'window' === $s['fullscreen_mode'] ? 'window' : 'screen',
 		'appearance'   => $look,
+		'stations'     => $st_on ? array(
+			'endpoint'    => rest_url( STATION_REST_NAMESPACE . '/observations' ),
+			'source'      => $s['stations_url'],
+			'mode'        => $st_mode,
+			'refresh'     => (int) $s['stations_refresh'],
+			'window'      => $s['stations_window'],
+			'windows'     => STATION_WINDOWS,
+			'variable'    => $s['stations_variable'],
+			'attribution' => $s['stations_attribution'],
+		) : null,
 		'basemap'      => array(
 			'enabled'     => (bool) $s['basemap_enabled'] && '' !== $s['basemap_url'],
 			'url'         => $s['basemap_url'],
@@ -135,6 +149,12 @@ function strings(): array {
 		'zoomOut'          => __( 'Zoom out', 'datatiles-weather' ),
 		'fullscreen'       => __( 'Full screen', 'datatiles-weather' ),
 		'exitFullscreen'   => __( 'Exit full screen', 'datatiles-weather' ),
+		'stations'         => __( 'Stations', 'datatiles-weather' ),
+		'observed'         => __( 'Observed', 'datatiles-weather' ),
+		'noObservation'    => __( 'No observation near this time', 'datatiles-weather' ),
+		'stationHistory'   => __( 'Station history', 'datatiles-weather' ),
+		'stationsFailed'   => __( 'Station observations could not be loaded', 'datatiles-weather' ),
+		'latest'           => __( 'Latest', 'datatiles-weather' ),
 		'model'            => __( 'Domain', 'datatiles-weather' ),
 		'timeline'         => __( 'Forecast time', 'datatiles-weather' ),
 		'unit'             => __( 'Change unit', 'datatiles-weather' ),

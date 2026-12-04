@@ -101,7 +101,8 @@ def test_browser_core_and_dnt1_decoding_with_node(tmp_path):
                                          nodata=-3.4028234663852886e38, unit="HPa"))
     expect = {"unit": "HPa", "shape": [2, 3], "values": [1.5, -2.25, None, 1013.25, 0.0, 7.0]}
     env = {**os.environ, "DTW_DNT1_FIXTURE": str(tile), "DTW_DNT1_EXPECT": json.dumps(expect)}
-    result = subprocess.run([NODE, "--test", str(WP / "tests/weather-core.test.mjs"), str(WP / "tests/weather-mosaic.test.mjs")],
+    result = subprocess.run([NODE, "--test", str(WP / "tests/weather-core.test.mjs"), str(WP / "tests/weather-mosaic.test.mjs"),
+                             str(WP / "tests/weather-stations.test.mjs")],
                             capture_output=True, text=True, env=env, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "# SKIP" not in result.stdout
@@ -208,3 +209,34 @@ def test_catalogue_models_match_server_demo_domains():
     for model in models.values():
         zooms = [d["maxZoom"] for d in model["domains"]]
         assert zooms == sorted(zooms), model["id"]
+
+
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_station_observations_are_proxied_normalised_and_cached(tmp_path):
+    report = run_harness(tmp_path, {"server_url": "https://dt.example", "stations_enabled": True}, "stations")
+    assert [s["uuid"] for s in report["discovered"]] == ["ws1", "ws2"], "unsafe station identifiers are rejected"
+    obs = report["observations"]
+    assert obs["complete"] is False, "an unavailable station marks the result partial"
+    (station,) = obs["stations"]
+    assert station["name"] == "ws1", "markup is stripped from upstream names"
+    assert station["values"]["temperature"] == {"value": 13.9, "unit": "degC", "sourceUnit": "C", "label": "Temperature"}
+    assert set(station["values"]) == {"temperature", "wind_speed"}, "non-weather cards (PM10) are dropped"
+    assert station["series"] == {"temperature": {"unit": "degC", "t": ["2026-12-04T09:00:00Z", "2026-12-04T10:00:00Z"],
+                                                 "v": [11.5, None]}}, "invalid times are dropped, non-numeric values become null"
+    assert all(url.startswith("https://network.meteo.uniparthenope.it/") for url in report["requests"])
+    assert report["cached_again"] and report["requests_after"] == 3, "a repeated request is served from the transient cache"
+    cfg = report["config"]
+    assert cfg["endpoint"] == "https://site.test/wp-json/datatiles-weather/v1/observations"
+    assert cfg["mode"] == "timeline" and cfg["windows"][-1] == "week"
+    assert report["config_off"] is None
+    assert report["disabled_status"] == 404
+    clean = report["sanitized"]
+    assert clean["stations_url"] == "https://network.meteo.uniparthenope.it", "non-https portal URLs are refused"
+    assert (clean["stations_mode"], clean["stations_refresh"], clean["stations_window"]) == ("realtime", 60, "24h")
+    assert clean["stations_include"] == "ws1\nws2"
+
+
+def test_browser_never_contacts_the_sensor_network_directly():
+    js = "".join(p.read_text(encoding="utf-8") for p in sorted((PLUGIN / "assets/js").glob("*.js")))
+    assert "network.meteo.uniparthenope.it" not in js and "/api/public/station" not in js
+    assert 'credentials: "omit"' in (PLUGIN / "assets/js/weather-stations.js").read_text(encoding="utf-8")

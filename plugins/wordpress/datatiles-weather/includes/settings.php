@@ -51,8 +51,22 @@ function default_settings(): array {
 		'dark_selectors'      => '',
 		'light_selectors'     => '',
 		'fullscreen_mode'     => 'screen',
+		'stations_enabled'    => false,
+		'stations_url'        => 'https://network.meteo.uniparthenope.it',
+		'stations_mode'       => 'realtime',
+		'stations_refresh'    => 120,
+		'stations_window'     => '24h',
+		'stations_variable'   => 'auto',
+		'stations_include'    => '',
+		'stations_attribution' => 'Observations: meteo@uniparthenope sensor network',
 	);
 }
+
+/** Station display modes: latest observations, or observations at the forecast timeline's time. */
+const STATION_MODES = array( 'realtime', 'timeline' );
+
+/** Quantities a station marker may label; "auto" follows the active layer. */
+const STATION_VARIABLES = array( 'auto', 'temperature', 'wind', 'pressure', 'humidity', 'rain_rate' );
 
 /** Theme modes understood by the browser module. */
 const THEMES = array( 'auto', 'system', 'light', 'dark' );
@@ -132,6 +146,21 @@ function clean_selectors( $value ): string {
 		}
 	}
 	return implode( "\n", array_slice( array_unique( $out ), 0, 32 ) );
+}
+
+/**
+ * Station identifiers, one per line; invalid tokens are dropped.
+ *
+ * @param mixed $value Input.
+ */
+function clean_station_list( $value ): string {
+	$ids = array();
+	foreach ( preg_split( '/[\s,]+/', (string) $value ) as $id ) {
+		if ( '' !== $id && preg_match( TOKEN_PATTERN, $id ) ) {
+			$ids[] = $id;
+		}
+	}
+	return implode( "\n", array_slice( array_values( array_unique( $ids ) ), 0, STATION_MAX ) );
 }
 
 /**
@@ -262,6 +291,21 @@ function sanitize_settings( $input ): array {
 	$out['dark_selectors']  = clean_selectors( $input['dark_selectors'] ?? '' );
 	$out['light_selectors'] = clean_selectors( $input['light_selectors'] ?? '' );
 	$out['fullscreen_mode'] = 'window' === ( $input['fullscreen_mode'] ?? '' ) ? 'window' : 'screen';
+
+	$out['stations_enabled'] = ! empty( $input['stations_enabled'] );
+	$stations_url            = untrailingslashit( trim( (string) ( $input['stations_url'] ?? '' ) ) );
+	if ( '' === $stations_url || ( str_starts_with( $stations_url, 'https://' ) && wp_http_validate_url( $stations_url ) ) ) {
+		$out['stations_url'] = $stations_url;
+	} else {
+		add_settings_error( OPTION, 'stations_url', __( 'The sensor-network portal URL must be an absolute https URL.', 'datatiles-weather' ) );
+		$out['stations_url'] = $previous['stations_url'];
+	}
+	$out['stations_mode']        = in_array( $input['stations_mode'] ?? '', STATION_MODES, true ) ? $input['stations_mode'] : 'realtime';
+	$out['stations_refresh']     = (int) bounded_float( $input['stations_refresh'] ?? null, 60, 3600, 120 );
+	$out['stations_window']      = in_array( $input['stations_window'] ?? '', STATION_WINDOWS, true ) ? $input['stations_window'] : '24h';
+	$out['stations_variable']    = in_array( $input['stations_variable'] ?? '', STATION_VARIABLES, true ) ? $input['stations_variable'] : 'auto';
+	$out['stations_include']     = clean_station_list( $input['stations_include'] ?? '' );
+	$out['stations_attribution'] = clean_text( $input['stations_attribution'] ?? '' );
 	return $out;
 }
 
@@ -446,6 +490,56 @@ function render_settings_page(): void {
 				<tr>
 					<th scope="row"><?php esc_html_e( 'Basemap blending', 'datatiles-weather' ); ?></th>
 					<td><label><input type="checkbox" name="<?php echo esc_attr( $name( 'basemap_blend' ) ); ?>" value="1" <?php checked( $s['basemap_blend'] ); ?>> <?php esc_html_e( 'Multiply a greyscale basemap over the field (otherwise a translucent overlay).', 'datatiles-weather' ); ?></label></td>
+				</tr>
+			</table>
+
+			<h2><?php esc_html_e( 'Weather stations', 'datatiles-weather' ); ?></h2>
+			<p><?php esc_html_e( 'Optional observations from a meteo@uniparthenope sensor-network portal, drawn as station markers over the model field. This WordPress site fetches the portal\'s public station snapshots and relays only weather quantities (temperature, humidity, pressure, wind, rain rate) to visitors, cached for one to fifteen minutes; visitors\' browsers do not contact the portal. Observations are point measurements, not DataTiles arrays, and are never blended into the model field.', 'datatiles-weather' ); ?></p>
+			<table class="form-table" role="presentation">
+				<tr>
+					<th scope="row"><?php esc_html_e( 'Enable', 'datatiles-weather' ); ?></th>
+					<td><label><input type="checkbox" name="<?php echo esc_attr( $name( 'stations_enabled' ) ); ?>" value="1" <?php checked( $s['stations_enabled'] ); ?>> <?php esc_html_e( 'Show weather-station observations', 'datatiles-weather' ); ?></label></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-st-url"><?php esc_html_e( 'Sensor-network portal URL', 'datatiles-weather' ); ?></label></th>
+					<td><input id="dtw-st-url" class="regular-text code" type="url" name="<?php echo esc_attr( $name( 'stations_url' ) ); ?>" value="<?php echo esc_attr( $s['stations_url'] ); ?>"></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-st-mode"><?php esc_html_e( 'Observation time', 'datatiles-weather' ); ?></label></th>
+					<td><select id="dtw-st-mode" name="<?php echo esc_attr( $name( 'stations_mode' ) ); ?>">
+						<option value="realtime" <?php selected( $s['stations_mode'], 'realtime' ); ?>><?php esc_html_e( 'Real time: latest observation, refreshed periodically', 'datatiles-weather' ); ?></option>
+						<option value="timeline" <?php selected( $s['stations_mode'], 'timeline' ); ?>><?php esc_html_e( 'Historical: observation nearest the forecast time on the timeline (past week)', 'datatiles-weather' ); ?></option>
+					</select></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-st-refresh"><?php esc_html_e( 'Real-time refresh (s)', 'datatiles-weather' ); ?></label></th>
+					<td><input id="dtw-st-refresh" class="small-text" type="number" min="60" max="3600" name="<?php echo esc_attr( $name( 'stations_refresh' ) ); ?>" value="<?php echo esc_attr( (string) $s['stations_refresh'] ); ?>"></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-st-window"><?php esc_html_e( 'Station history window', 'datatiles-weather' ); ?></label></th>
+					<td><select id="dtw-st-window" name="<?php echo esc_attr( $name( 'stations_window' ) ); ?>">
+						<?php foreach ( STATION_WINDOWS as $window ) : ?>
+							<option value="<?php echo esc_attr( $window ); ?>" <?php selected( $s['stations_window'], $window ); ?>><?php echo esc_html( $window ); ?></option>
+						<?php endforeach; ?>
+					</select>
+					<p class="description"><?php esc_html_e( 'Initial interval of the history chart shown when a station is selected; visitors can change it. The portal publishes at most the past week.', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-st-var"><?php esc_html_e( 'Marker label', 'datatiles-weather' ); ?></label></th>
+					<td><select id="dtw-st-var" name="<?php echo esc_attr( $name( 'stations_variable' ) ); ?>">
+						<?php foreach ( STATION_VARIABLES as $variable ) : ?>
+							<option value="<?php echo esc_attr( $variable ); ?>" <?php selected( $s['stations_variable'], $variable ); ?>><?php echo esc_html( 'auto' === $variable ? __( 'Follow the active layer', 'datatiles-weather' ) : $variable ); ?></option>
+						<?php endforeach; ?>
+					</select></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-st-ids"><?php esc_html_e( 'Stations', 'datatiles-weather' ); ?></label></th>
+					<td><textarea id="dtw-st-ids" class="large-text code" rows="3" name="<?php echo esc_attr( $name( 'stations_include' ) ); ?>" placeholder="it.uniparthenope.meteo.ws1"><?php echo esc_textarea( $s['stations_include'] ); ?></textarea>
+					<p class="description"><?php esc_html_e( 'Station identifiers, one per line. Empty uses the stations listed on the portal\'s home page; stations without a public dashboard are skipped.', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-st-attr"><?php esc_html_e( 'Attribution', 'datatiles-weather' ); ?></label></th>
+					<td><input id="dtw-st-attr" class="regular-text" type="text" name="<?php echo esc_attr( $name( 'stations_attribution' ) ); ?>" value="<?php echo esc_attr( $s['stations_attribution'] ); ?>"></td>
 				</tr>
 			</table>
 

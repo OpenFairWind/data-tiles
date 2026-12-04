@@ -12,7 +12,7 @@ Interactive weather maps rendered in the visitor's browser from DataTiles DNT1 n
 
 == Description ==
 
-DataTiles Weather Explorer adds a "DataTiles Weather Map" block and a `[datatiles_weather]` shortcode. Each map offers a layer menu grouped by model (WRF wind, temperature, pressure, humidity, clouds and rain; WaveWatch III waves; ROMS currents, sea temperature, salinity and sea level; WaComM and aiq3 water quality), animated wind and current particles, isolines, a forecast timeline with playback, automatic switching to finer nested model domains when zooming, optional interpolation when zooming, configurable appearance with light/dark presets that follow the hosting site, a full-screen mode (with a full-window fallback) and heights relative to the browser window, switchable display units, a point inspector with a point-forecast series, and an "About this layer" provenance panel.
+DataTiles Weather Explorer adds a "DataTiles Weather Map" block and a `[datatiles_weather]` shortcode. Each map offers a layer menu grouped by model (WRF wind, temperature, pressure, humidity, clouds and rain; WaveWatch III waves; ROMS currents, sea temperature, salinity and sea level; WaComM and aiq3 water quality), animated wind and current particles, isolines, a forecast timeline with playback, automatic switching to finer nested model domains when zooming, optional interpolation when zooming, configurable appearance with light/dark presets that follow the hosting site, a full-screen mode (with a full-window fallback) and heights relative to the browser window, switchable display units, a point inspector with a point-forecast series, an "About this layer" provenance panel, and an optional overlay of weather-station observations (real time, or matched to the forecast timeline over the past week) relayed by the WordPress site from a meteo@uniparthenope-type sensor-network portal.
 
 All portrayal is performed in the browser. The plugin requests only numeric `application/vnd.datatiles.dnt1` tiles from a DataTiles Online Delivery server's direct NetCDF endpoint (`/api/netcdf/{product}/{domain}/{time}/tiles/{z}/{x}/{y}?variable=…`) and never requests image tiles from it. Colour palettes, the wind-speed magnitude, isolines, unit conversions, the domain mosaic, interpolation and particle animation are client-side derivations declared in the provenance panel.
 
@@ -25,7 +25,9 @@ Visitors' browsers contact:
 * the DataTiles server configured by the administrator (numeric data tiles and discovery JSON);
 * if enabled, the configured context basemap provider (default: OpenStreetMap standard tiles, subject to the OpenStreetMap Tile Usage Policy, https://operations.osmfoundation.org/policies/tiles/).
 
-Both receive the visitor's IP address, user agent and requested map area. The plugin sets no cookies; it stores preferred display units in the browser's local storage.
+If the administrator enables weather stations, the WordPress server (not the visitor's browser) requests the sensor-network portal configured in the settings (default https://network.meteo.uniparthenope.it): its home page, to discover stations, and the public snapshot of each station. The portal receives the site's address and user agent, not visitors' data.
+
+The DataTiles server and basemap provider receive the visitor's IP address, user agent and requested map area. The plugin sets no cookies; it stores preferred display units in the browser's local storage.
 
 == Installation ==
 
@@ -45,7 +47,11 @@ With the default "Follow the portal" mode it matches common dark-mode classes an
 
 = Does the plugin cache or proxy data? =
 
-No. Tiles flow directly from the DataTiles server to the browser and are cached only in browser memory for the page's lifetime.
+Model tiles are not proxied: they flow directly from the DataTiles server to the browser and are cached only in browser memory for the page's lifetime. Weather-station observations are proxied and cached by the WordPress site (transients of 1 to 15 minutes, depending on the window) through the REST route `/wp-json/datatiles-weather/v1/observations`.
+
+= Can the map show station data older than one week? =
+
+Not yet. The overlay uses the portal's public snapshots, which cover at most the past week. Older data require the portal's authenticated query API, which the plugin does not implement.
 
 == Changelog ==
 

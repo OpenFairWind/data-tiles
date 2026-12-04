@@ -32,11 +32,14 @@ define( __NAMESPACE__ . '\PLUGIN_DIR', __DIR__ );
 require_once __DIR__ . '/includes/catalogue.php';
 require_once __DIR__ . '/includes/settings.php';
 require_once __DIR__ . '/includes/render.php';
+require_once __DIR__ . '/includes/stations.php';
 
 add_action( 'init', __NAMESPACE__ . '\register_assets', 5 );
 add_action( 'init', __NAMESPACE__ . '\register_block' );
 add_action( 'init', __NAMESPACE__ . '\register_shortcode' );
 add_action( 'admin_init', __NAMESPACE__ . '\register_settings' );
+add_action( 'rest_api_init', __NAMESPACE__ . '\register_station_routes' );
+add_action( 'datatiles_weather_refresh_observations', __NAMESPACE__ . '\refresh_observations', 10, 2 );
 add_action( 'admin_menu', __NAMESPACE__ . '\add_settings_page' );
 add_action( 'admin_init', __NAMESPACE__ . '\add_privacy_policy_content' );
 add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), __NAMESPACE__ . '\action_links' );
@@ -126,7 +129,7 @@ function add_privacy_policy_content(): void {
 		return;
 	}
 	$content = '<p>' . esc_html__(
-		'Pages containing a DataTiles Weather map make the visitor\'s browser request numeric data tiles directly from the configured DataTiles server and, if enabled, context basemap images from the configured basemap provider. These hosts receive the visitor\'s IP address, user agent, and the requested map area. The plugin stores the visitor\'s preferred display units in the browser\'s local storage and sets no cookies.',
+		'Pages containing a DataTiles Weather map make the visitor\'s browser request numeric data tiles directly from the configured DataTiles server and, if enabled, context basemap images from the configured basemap provider. These hosts receive the visitor\'s IP address, user agent, and the requested map area. When weather-station observations are enabled, the browser requests them from this site, which retrieves them from the configured sensor-network portal and caches them; the portal does not receive visitors\' addresses. The plugin stores the visitor\'s preferred display units in the browser\'s local storage and sets no cookies.',
 		'datatiles-weather'
 	) . '</p>';
 	wp_add_privacy_policy_content( __( 'DataTiles Weather Explorer', 'datatiles-weather' ), wp_kses_post( $content ) );

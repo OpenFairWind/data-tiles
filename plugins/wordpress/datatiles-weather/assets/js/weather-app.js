@@ -7,7 +7,7 @@
  * for an image tile.
  */
 import {
-  ENDPOINT, TILE_SIZE, availableLayers, buildLut, canonicalUnit, colorizeField, compass, compilePalette,
+  ENDPOINT, TILE_SIZE, availableLayers, lonLatToWorld, buildLut, canonicalUnit, colorizeField, compass, compilePalette,
   convert, formatFrameTime, formatValue, framesFor, isolineSegments, layerVariables, legendTicks, LruCache,
   mulberry32, nearestFrame, parseFrameTime, resolveModels, timelineDays, unitOptions, vectorMagnitude,
   windFromDirection, worldToTilePixel,
@@ -16,6 +16,7 @@ import { NetCDFTileSource } from "./weather-data.js";
 import { SlippyMap, clamp } from "./weather-map.js";
 import { CoverageIndex, activeDomains, isEmptyField, resampleInto, sourceRegion } from "./weather-mosaic.js";
 import { followTheme } from "./weather-theme.js";
+import { STATION_KEYS, StationOverlay, compatibleUnit, markerVariable, parseTime, stationReading, stationScreen } from "./weather-stations.js";
 
 const STRINGS = {
   loading: "Loading numeric tiles…",
@@ -30,6 +31,8 @@ const STRINGS = {
   hintWheel: "Use Ctrl + scroll to zoom the map", hintWheelMac: "Use ⌘ + scroll to zoom the map",
   hintTouch: "Use two fingers to move the map", pointForecast: "Point forecast", from: "from",
   map: "Interactive weather map", tileError: "Some tiles failed to load",
+  stations: "Stations", observed: "Observed", noObservation: "No observation near this time", stationHistory: "Station history",
+  stationsFailed: "Station observations could not be loaded", latest: "Latest", forecastHere: "Forecast here",
 };
 
 const ICONS = {
@@ -50,7 +53,8 @@ const ICONS = {
   close: "M6 6l12 12M18 6L6 18",
 };
 
-const UNIT_LABELS = { "m s-1": "m/s", degC: "°C", hPa: "hPa", "%": "%", m: "m", mm: "mm", degree: "°", s: "s", 1: "1" };
+const UNIT_LABELS = { "m s-1": "m/s", degC: "°C", hPa: "hPa", "%": "%", m: "m", mm: "mm", degree: "°", s: "s", 1: "1", "mm h-1": "mm/h" };
+const STATION_LABELS = { temperature: "Temperature", humidity: "Humidity", pressure: "Pressure", wind_speed: "Wind speed", wind_direction: "Wind direction", rain_rate: "Rain rate" };
 const CONTROLS = ["title", "layers", "model", "legend", "timeline", "zoom", "info", "fullscreen"];
 
 /* ------------------------------------------------------------------ */
@@ -119,6 +123,17 @@ export class WeatherExplorer {
     this.map.on("move", () => { this.clearParticles(); this.placePicker(); });
     this.map.on("click", (e) => this.pick(e));
     this.map.on("hint", (kind) => this.showHint(kind));
+    this.state.stationsVisible = Boolean(this.cfg.stations);
+    this.toggleStations.set(this.state.stationsVisible, !this.cfg.stations);
+    if (this.cfg.stations) {
+      this.map.addCanvas("stations");
+      this.map.resize();
+      this.stations = new StationOverlay(this.cfg.stations, {
+        onData: () => { this.map.changed(); if (this.pickState?.station) this.updatePicker(); this.refreshInfo(); },
+        onError: (message) => this.setStatus(`${this.t("stationsFailed")}: ${message}`, "error"),
+      });
+      this.stations.start();
+    }
     this.resizeObserver = new ResizeObserver(() => this.onResize());
     this.resizeObserver.observe(this.root);
     this.start();
@@ -157,6 +172,7 @@ export class WeatherExplorer {
     this.toggleParticles = switchControl(t("particles"), (on) => { this.state.particles = on; this.clearParticles(true); });
     this.toggleIsolines = switchControl(t("isolines"), (on) => { this.state.isolines = on; this.map.changed(); });
     this.toggleSmooth = switchControl(t("smooth"), (on) => { this.state.interpolate = on; this.refreshInfo(); this.map.changed(); });
+    this.toggleStations = switchControl(t("stations"), (on) => { this.state.stationsVisible = on; if (!on && this.pickState?.station) this.closePicker(); this.map.changed(); });
     this.menuButton = h("button", { class: "dtw-btn dtw-menu-toggle", type: "button", "aria-expanded": "false", "aria-label": t("layers"),
       onclick: () => this.toggleMenu() }, icon("layers"));
     this.infoButton = h("button", { class: "dtw-btn dtw-info-btn", type: "button", onclick: () => this.toggleInfo(true) }, icon("info"), h("span", {}, t("info")));
@@ -165,7 +181,7 @@ export class WeatherExplorer {
     this.menu = h("nav", { class: "dtw-ui dtw-menu", "aria-label": t("layers") },
       h("div", { class: "dtw-menu-top" }, this.expandButton, this.menuButton),
       h("div", { class: "dtw-menu-body" }, this.layerList,
-        h("div", { class: "dtw-toggles" }, this.toggleParticles.el, this.toggleIsolines.el, this.toggleSmooth.el),
+        h("div", { class: "dtw-toggles" }, this.toggleParticles.el, this.toggleIsolines.el, this.toggleSmooth.el, this.toggleStations.el),
         this.infoButton));
 
     this.modelName = h("span", { class: "dtw-model-name" });
@@ -201,7 +217,7 @@ export class WeatherExplorer {
     this.progress = h("div", { class: "dtw-progress", "aria-hidden": "true" });
     this.status = h("div", { class: "dtw-status", role: "status", "aria-live": "polite", hidden: true });
     this.hint = h("div", { class: "dtw-hint", "aria-hidden": "true" });
-    const credits = [this.cfg.attribution, this.cfg.basemap.enabled ? this.cfg.basemap.attribution : ""].filter(Boolean).join(" · ");
+    const credits = [this.cfg.attribution, this.cfg.stations?.attribution, this.cfg.basemap.enabled ? this.cfg.basemap.attribution : ""].filter(Boolean).join(" · ");
     this.footer = h("div", { class: "dtw-ui dtw-footer" }, h("strong", {}, t("notice")), credits ? h("span", {}, credits) : null);
 
     this.root.append(this.mapEl, this.progress, this.header, this.menu, this.zoomBox, this.legend,
@@ -702,6 +718,7 @@ export class WeatherExplorer {
     ctx.globalAlpha = 1;
     if (this.stale.size > 512) this.stale.clear();
     this.updateDomainShown(dz, time);
+    this.drawStations();
   }
 
   /** Report which domain supplies the value at the view centre. */
@@ -911,8 +928,195 @@ export class WeatherExplorer {
 
   pick(e) {
     if (!this.state.layer) return;
-    this.pickState = { world: e.world, lonLat: e.lonLat, series: null };
+    const station = this.stations && this.state.stationsVisible && e.screen ? this.stations.hit(this.map, e.screen.x, e.screen.y) : null;
+    if (station) {
+      const w = lonLatToWorld(station.lon, station.lat);
+      this.pickState = { world: w, lonLat: { lat: station.lat, lon: station.lon }, station: station.uuid, window: this.pickState?.window || this.cfg.stations.window };
+    } else {
+      this.pickState = { world: e.world, lonLat: e.lonLat, series: null };
+    }
     this.updatePicker();
+  }
+
+  /* ---------------- weather stations ---------------- */
+
+  stationTarget() {
+    return parseFrameTime(this.state.frame)?.getTime();
+  }
+
+  stationValueText(key, reading) {
+    const r = reading[key];
+    if (!r) return "—";
+    if (key === "wind_direction") return `${compass(r.value)} ${Math.round(r.value)}°`;
+    const layer = this.state.layer;
+    if (compatibleUnit(r.unit, layer.unit) && unitOptions(layer.unit).length > 1) {
+      const option = this.unitOption();
+      return `${formatValue(convert(r.value, option))} ${this.displayUnitLabel(option)}`;
+    }
+    return `${formatValue(r.value)} ${UNIT_LABELS[r.unit] ?? r.unit ?? ""}`.trim();
+  }
+
+  drawStations() {
+    const entry = this.map.layer("stations");
+    if (!entry) return;
+    const { ctx } = entry;
+    ctx.clearRect(0, 0, this.map.width, this.map.height);
+    if (!this.stations || !this.state.stationsVisible || !this.state.layer) return;
+    const key = markerVariable(this.cfg.stations.variable, this.state.layer);
+    const mode = this.cfg.stations.mode;
+    const target = this.stationTarget();
+    const dark = this.root.dataset.dtwTheme !== "light";
+    const layer = this.state.layer;
+    const option = this.unitOption();
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const labelBoxes = [];
+    for (const st of this.stations.stations()) {
+      const p = stationScreen(this.map, st);
+      if (p.x < -30 || p.y < -30 || p.x > this.map.width + 30 || p.y > this.map.height + 30) continue;
+      const reading = stationReading(st, mode, target);
+      const valueKey = key === "wind" ? "wind_speed" : key;
+      const r = reading[valueKey];
+      const stale = mode === "realtime" && (!st.last || Date.now() - parseTime(st.last) > 3 * 3600e3);
+      let fill = dark ? "rgba(22,30,40,0.92)" : "rgba(250,251,252,0.95)";
+      let ink = dark ? "#fff" : "#17222d";
+      let text = "–";
+      if (r) {
+        const colourable = compatibleUnit(r.unit, layer.unit) && !(key === "wind" && layer.kind !== "vector");
+        if (colourable) {
+          const c = this.palette(r.value);
+          if (c) {
+            fill = `rgb(${c[0]},${c[1]},${c[2]})`;
+            ink = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 150 ? "#111" : "#fff";
+          }
+        }
+        const v = colourable && unitOptions(layer.unit).length > 1 ? convert(r.value, option) : r.value;
+        text = valueKey === "temperature" || valueKey === "humidity" || valueKey === "pressure" ? String(Math.round(v)) : formatValue(v, 1);
+      }
+      ctx.globalAlpha = stale || !r ? 0.6 : 1;
+      const dir = reading.wind_direction?.value;
+      if (key === "wind" && r && Number.isFinite(dir)) {
+        // Arrow points where the wind blows to (meteorological direction + 180°).
+        const a = ((dir + 180) * Math.PI) / 180;
+        const ux = Math.sin(a);
+        const uy = -Math.cos(a);
+        ctx.strokeStyle = dark ? "#fff" : "#17222d";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(p.x + ux * 14, p.y + uy * 14);
+        ctx.lineTo(p.x + ux * 25, p.y + uy * 25);
+        ctx.lineTo(p.x + ux * 20 - uy * 4, p.y + uy * 20 + ux * 4);
+        ctx.moveTo(p.x + ux * 25, p.y + uy * 25);
+        ctx.lineTo(p.x + ux * 20 + uy * 4, p.y + uy * 20 - ux * 4);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 14, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = dark ? "rgba(255,255,255,0.9)" : "rgba(20,30,45,0.75)";
+      ctx.setLineDash(r ? [] : [3, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = ink;
+      ctx.font = `700 ${text.length > 3 ? 10 : 11}px system-ui, sans-serif`;
+      ctx.fillText(text, p.x, p.y + 0.5);
+      ctx.font = "600 11px system-ui, sans-serif";
+      const lw = ctx.measureText(st.name).width;
+      const box = [p.x - lw / 2 - 2, p.y + 18, p.x + lw / 2 + 2, p.y + 32];
+      const free = !labelBoxes.some((o) => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1]);
+      if (this.map.zoom >= 9 && free) {
+        labelBoxes.push(box);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = dark ? "rgba(20,28,38,0.8)" : "rgba(255,255,255,0.9)";
+        ctx.strokeText(st.name, p.x, p.y + 25);
+        ctx.fillStyle = dark ? "#fff" : "#17222d";
+        ctx.fillText(st.name, p.x, p.y + 25);
+      }
+    }
+    ctx.restore();
+  }
+
+  async renderStationCard(ps, token) {
+    const t = this.t;
+    const st = this.stations.stations().find((x) => x.uuid === ps.station);
+    if (!st) { this.closePicker(); return; }
+    const mode = this.cfg.stations.mode;
+    const reading = stationReading(st, mode, this.stationTarget());
+    const any = Object.keys(reading).length > 0;
+    const when = Object.values(reading)[0]?.time || st.last;
+    const close = h("button", { class: "dtw-pick-close", type: "button", "aria-label": t("close"), onclick: () => this.closePicker() }, icon("close"));
+    const rows = STATION_KEYS.filter((k) => reading[k]).map((k) => [STATION_LABELS[k], this.stationValueText(k, reading)]);
+    const forecast = await this.storedAt(this.state.frame, ps.world).catch(() => null);
+    if (token !== this.pickToken || this.pickState !== ps) return;
+    const option = this.unitOption();
+    const select = h("select", { class: "dtw-select dtw-station-window", "aria-label": t("stationHistory"),
+      onchange: () => { ps.window = select.value; this.drawStationHistory(ps, token); } },
+    ...this.cfg.stations.windows.map((w) => h("option", { value: w, selected: w === ps.window }, w)));
+    this.stationCanvas = h("canvas", { class: "dtw-spark", width: 220, height: 64, "aria-label": t("stationHistory") });
+    this.picker.replaceChildren(h("div", { class: "dtw-pick-card dtw-station-card" }, close,
+      h("div", { class: "dtw-station-name" }, st.name),
+      h("div", { class: "dtw-pick-meta" }, any
+        ? `${t(mode === "timeline" ? "observed" : "latest")} ${formatFrameTime(isoToStamp(when), this.cfg.locale)}`
+        : t("noObservation")),
+      rows.length ? h("dl", { class: "dtw-station-values" }, ...rows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null,
+      forecast ? h("div", { class: "dtw-pick-meta" }, `${t("forecastHere")} (${this.model().label} ${forecast.domain}, ${formatFrameTime(this.state.frame, this.cfg.locale)}): ${formatValue(convert(forecast.value, option))} ${this.displayUnitLabel(option)}`) : null,
+      h("div", { class: "dtw-pick-spark" }, h("div", { class: "dtw-pick-meta dtw-station-head" }, t("stationHistory"), select), this.stationCanvas),
+      h("div", { class: "dtw-pick-meta" }, `${this.cfg.stations.attribution || this.cfg.stations.source} · ${st.uuid}`)));
+    this.picker.hidden = false;
+    this.placePicker();
+    this.drawStationHistory(ps, token);
+  }
+
+  async drawStationHistory(ps, token) {
+    const canvas = this.stationCanvas;
+    canvas.classList.add("dtw-loading");
+    let data;
+    try { data = await this.stations.windowData(ps.window, true); } catch { return; }
+    if (token !== this.pickToken || this.pickState !== ps || canvas !== this.stationCanvas) return;
+    const st = data.stations.find((x) => x.uuid === ps.station);
+    const key = markerVariable(this.cfg.stations.variable, this.state.layer);
+    const series = st?.series?.[key === "wind" ? "wind_speed" : key];
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    canvas.classList.remove("dtw-loading");
+    if (!series || !series.t.length) return;
+    const ts = series.t.map(parseTime);
+    const t0 = ts[0];
+    const t1 = ts[ts.length - 1] || t0 + 1;
+    const vals = series.v.filter(Number.isFinite);
+    if (!vals.length) return;
+    const lo = Math.min(...vals);
+    const hi = Math.max(...vals);
+    const span = hi - lo || 1;
+    const x = (tm) => 4 + ((W - 8) * (tm - t0)) / (t1 - t0 || 1);
+    const y = (v) => H - 14 - ((H - 22) * (v - lo)) / span;
+    const fg = getComputedStyle(this.root).getPropertyValue("--dtw-fg").trim() || "#fff";
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    let pen = false;
+    series.v.forEach((v, i) => {
+      if (!Number.isFinite(v) || !Number.isFinite(ts[i])) { pen = false; return; }
+      if (pen) ctx.lineTo(x(ts[i]), y(v)); else ctx.moveTo(x(ts[i]), y(v));
+      pen = true;
+    });
+    ctx.stroke();
+    const target = this.stationTarget();
+    if (Number.isFinite(target) && target >= t0 && target <= t1) {
+      ctx.fillStyle = getComputedStyle(this.root).getPropertyValue("--dtw-accent").trim() || "#ffd166";
+      ctx.fillRect(x(target) - 0.75, 2, 1.5, H - 14);
+    }
+    ctx.fillStyle = fg;
+    ctx.globalAlpha = 0.75;
+    ctx.font = "10px system-ui, sans-serif";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(`${formatValue(lo)}–${formatValue(hi)} ${UNIT_LABELS[series.unit] ?? series.unit}`, 4, H);
+    ctx.globalAlpha = 1;
   }
 
   closePicker() {
@@ -967,6 +1171,7 @@ export class WeatherExplorer {
     const ps = this.pickState;
     if (!ps) return;
     const token = (this.pickToken = (this.pickToken || 0) + 1);
+    if (ps.station) { this.renderStationCard(ps, token); return; }
     const time = this.state.frame;
     const result = await this.storedAt(time, ps.world);
     if (token !== this.pickToken || this.pickState !== ps) return;
@@ -1093,6 +1298,14 @@ export class WeatherExplorer {
       portrayal.unshift(["Derived quantity", `speed = √(${layer.u}² + ${layer.v}²) per displayed cell; direction = atan2(−u, −v) (meteorological, from)`]);
       portrayal.push(["Particles", this.state.particles ? `visual cue only: screen displacement ${(this.cfg.particleSpeed * (layer.particleScale || 1)).toFixed(2)} px per (m s⁻¹) per frame from the displayed vector; not trajectories` : "off"]);
     }
+    if (this.stations) {
+      const st = this.cfg.stations;
+      portrayal.push(["Station observations", this.state.stationsVisible
+        ? `${this.stations.stations().length} stations from ${st.source} (public snapshot endpoint, relayed and cached by this site); ${st.mode === "timeline"
+          ? "markers show the stored sample nearest the timeline time, if within 1.5 × the median sampling interval (at least 30 min) of the past-week series; otherwise none"
+          : `markers show the latest observation, refreshed every ${st.refresh} s; observations older than 3 h are dimmed`}; marker quantity ${markerVariable(st.variable, layer)}; values as reported by the portal, without quality control by this plugin (units renamed C→degC, m/s→m s-1, deg→degree, mm/h→mm h-1); coloured with this layer's palette only when units agree; never interpolated or blended into the model field`
+        : "off"]);
+    }
     if (layer.isolines) portrayal.push(["Isolines", this.state.isolines ? `marching squares on the displayed field, every ${this.cfg.isolineStride}th view pixel or coarser, interval ${layer.isolines.interval} ${layer.unit || ""}; cells containing nodata skipped` : "off"]);
     this.info.replaceChildren(...[
       h("button", { class: "dtw-info-close", type: "button", "aria-label": t("close"), onclick: () => this.toggleInfo(false) }, icon("close")),
@@ -1120,6 +1333,7 @@ export class WeatherExplorer {
   }
 
   destroy() {
+    this.stations?.stop();
     this.setWindowMode(false);
     document.removeEventListener("fullscreenchange", this.onFullscreenChange);
     document.removeEventListener("webkitfullscreenchange", this.onFullscreenChange);
@@ -1142,6 +1356,12 @@ function switchControl(label, onchange) {
     el,
     set(on, disabled) { input.checked = Boolean(on); input.disabled = Boolean(disabled); el.hidden = Boolean(disabled); },
   };
+}
+
+/** ISO-8601 instant to the server's YYYYMMDDZhhmm frame stamp (for formatting). */
+function isoToStamp(iso) {
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime()) ? nowStamp(d) : "";
 }
 
 function nowStamp(now = new Date()) {
@@ -1202,6 +1422,14 @@ export function normaliseConfig(c = {}) {
       lightSelectors: Array.isArray(a.lightSelectors) && a.lightSelectors.length ? a.lightSelectors : undefined,
       controls,
     },
+    stations: c.stations && c.stations.endpoint ? {
+      endpoint: String(c.stations.endpoint), source: String(c.stations.source || ""),
+      mode: c.stations.mode === "timeline" ? "timeline" : "realtime",
+      refresh: clamp(num(c.stations.refresh, 120), 60, 3600),
+      window: String(c.stations.window || "24h"),
+      windows: Array.isArray(c.stations.windows) && c.stations.windows.length ? c.stations.windows.map(String) : ["hour", "24h", "week"],
+      variable: String(c.stations.variable || "auto"), attribution: String(c.stations.attribution || ""),
+    } : null,
     attribution: c.attribution || "",
     locale: c.locale || (typeof document !== "undefined" ? document.documentElement.lang : "") || "en",
     i18n: c.i18n || {},

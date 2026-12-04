@@ -191,6 +191,14 @@ html.dtw-scroll-lock, html.dtw-scroll-lock body { overflow: hidden; }
 .dtw-pick-meta { margin-top: 3px; font-size: 11px; color: var(--dtw-muted); }
 .dtw-pick-spark { margin-top: 6px; border-top: 1px solid var(--dtw-line); padding-top: 4px; }
 .dtw-spark { display: block; width: 220px; height: 56px; }
+.dtw-station-name { font-size: 15px; font-weight: 700; margin-right: 22px; }
+.dtw-station-values { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 6px 0 2px; font-size: 12px; }
+.dtw-station-values dt { color: var(--dtw-muted); }
+.dtw-station-values dd { margin: 0; font-weight: 600; }
+.dtw-station-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dtw-spark.dtw-loading { opacity: 0.35; background: linear-gradient(90deg, transparent, var(--dtw-line), transparent); background-size: 200% 100%; animation: dtw-shimmer 1.2s linear infinite; }
+@keyframes dtw-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.dtw-station-window { padding: 1px 4px; font-size: 11px; }
 .dtw-pick-close { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0; border: 0; background: transparent; cursor: pointer; color: var(--dtw-muted); }
 .dtw-pick-close .dtw-icon { width: 14px; height: 14px; }
 
