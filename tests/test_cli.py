@@ -41,7 +41,7 @@ def test_console_entry_points_emit_results_without_prior_logging_configuration(t
     package.propagate=True; package.setLevel(logging.NOTSET)
     try:
         with _profile_store(tmp_path) as store: path=store.path
-        assert profile_cli.main([str(path),"-10,0","10,0","--samples","2","--format","csv"])==0
+        assert profile_cli.main([str(path),"0,0","10,0","--samples","2","--format","csv"])==0
         captured=capsys.readouterr()
         assert captured.out.startswith("index,distance_m") and captured.err==""
         logging.getLogger("datatiles.profile").warning("diagnostic")
