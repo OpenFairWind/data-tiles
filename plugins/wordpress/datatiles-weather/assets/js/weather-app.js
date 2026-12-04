@@ -16,7 +16,7 @@ import { NetCDFTileSource } from "./weather-data.js";
 import { SlippyMap, clamp } from "./weather-map.js";
 import { CoverageIndex, activeDomains, isEmptyField, resampleInto, sourceRegion } from "./weather-mosaic.js";
 import { followTheme } from "./weather-theme.js";
-import { STATION_KEYS, StationOverlay, compatibleUnit, markerVariable, parseTime, stationReading, stationScreen } from "./weather-stations.js";
+import { STATION_KEYS, StationOverlay, compatibleUnit, markerVariable, parseTime, seriesSegments, stationReading, stationScreen } from "./weather-stations.js";
 
 const STRINGS = {
   loading: "Loading numeric tiles…",
@@ -1098,13 +1098,12 @@ export class WeatherExplorer {
     const fg = getComputedStyle(this.root).getPropertyValue("--dtw-fg").trim() || "#fff";
     ctx.strokeStyle = fg;
     ctx.lineWidth = 1.5;
+    ctx.fillStyle = fg;
     ctx.beginPath();
-    let pen = false;
-    series.v.forEach((v, i) => {
-      if (!Number.isFinite(v) || !Number.isFinite(ts[i])) { pen = false; return; }
-      if (pen) ctx.lineTo(x(ts[i]), y(v)); else ctx.moveTo(x(ts[i]), y(v));
-      pen = true;
-    });
+    for (const run of seriesSegments(series)) {
+      if (run.length === 1) { ctx.fillRect(x(run[0][0]) - 1, y(run[0][1]) - 1, 2, 2); continue; }
+      run.forEach(([t, v], i) => (i ? ctx.lineTo(x(t), y(v)) : ctx.moveTo(x(t), y(v))));
+    }
     ctx.stroke();
     const target = this.stationTarget();
     if (Number.isFinite(target) && target >= t0 && target <= t1) {

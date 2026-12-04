@@ -42,6 +42,7 @@ const DAY_IN_SECONDS    = 86400;
 $GLOBALS['dtw_transients'] = array();
 $GLOBALS['dtw_http']       = array();
 function get_transient( $k ) { return $GLOBALS['dtw_transients'][ $k ] ?? false; }
+function delete_transient( $k ) { unset( $GLOBALS['dtw_transients'][ $k ] ); return true; }
 function set_transient( $k, $v, $ttl = 0 ) { $GLOBALS['dtw_transients'][ $k ] = $v; return true; }
 function wp_next_scheduled( $hook, $args = array() ) { return false; }
 function wp_schedule_single_event( $t, $hook, $args = array() ) { $GLOBALS['dtw_hooks'][] = $hook; return true; }
@@ -61,6 +62,11 @@ function wp_safe_remote_get( $url, $args = array() ) {
 	return array( 'code' => 404, 'body' => '' );
 }
 function wp_unslash( $v ) { return $v; }
+function wp_register_style( ...$a ) { return true; }
+function wp_register_script( ...$a ) { return true; }
+function wp_localize_script( ...$a ) { return true; }
+function admin_url( $p = '' ) { return 'https://site.test/wp-admin/' . $p; }
+function wp_register_script_module( $id, $src, $deps = array(), $ver = false ) { $GLOBALS['dtw_modules'][ $id ] = array( 'src' => $src, 'deps' => $deps, 'ver' => $ver ); }
 function esc_url_raw( $u ) { return filter_var( (string) $u, FILTER_SANITIZE_URL ); }
 function add_settings_error( ...$a ) { $GLOBALS['dtw_settings_errors'][] = $a[1]; }
 if ( ! function_exists( 'untrailingslashit' ) ) { function untrailingslashit( $s ) { return rtrim( (string) $s, '/\\' ); } }
@@ -97,6 +103,9 @@ if ( 'shortcode' === $scenario ) {
 	$ok = validate_catalogue( '{"models":[{"id":"p","label":"<i>M</i>","extra":1,"domains":[{"id":"d01","maxZoom":4},{"id":"d02","maxZoom":6}]}],"layers":[{"id":"a","product":"p","variable":"v","label":"<script>x</script>A","extra":"dropped","icon":"evil","categorical":true,"sparse":0,"particleScale":"2","validRange":[0,"100"],"palette":[[0,"#000000"],[1,"#FFFFFF"]]}]}' );
 	$report['accepted']        = $ok['layers'];
 	$report['accepted_models'] = $ok['models'];
+} elseif ( 'assets' === $scenario ) {
+	DataTiles\Weather\register_assets();
+	$report['modules'] = $GLOBALS['dtw_modules'];
 } elseif ( 'stations' === $scenario ) {
 	$snapshot = static fn( string $uuid, float $lat, ?float $temp ) => json_encode( array( 'changed' => true, 'snapshot' => array(
 		'instrument_uuid' => $uuid, 'station_name' => "<b>$uuid</b>", 'last_timestamp' => '2026-12-04T10:00:00Z', 'window' => 'hour',
@@ -127,6 +136,21 @@ if ( 'shortcode' === $scenario ) {
 	$report['cached_again']   = DataTiles\Weather\station_observations( $s, 'hour', true )['stations'] === $report['observations']['stations'];
 	$report['requests_after'] = count( $GLOBALS['dtw_http'] );
 	$report['units']          = DataTiles\Weather\STATION_UNITS;
+	// Expire the fresh copy: a recent superseded copy is served (marked stale) while
+	// WP-Cron refreshes it; an older one is rebuilt in the request.
+	$obs_keys = array_values( array_filter( array_keys( $GLOBALS['dtw_transients'] ), static fn( $k ) => str_starts_with( $k, 'dtw_obs_' ) && ! str_ends_with( $k, '_stale' ) ) );
+	$age_test = static function ( int $age ) use ( $obs_keys, $s ) {
+		foreach ( $GLOBALS['dtw_transients'] as $k => $v ) {
+			if ( str_starts_with( $k, 'dtw_snap_' ) ) { unset( $GLOBALS['dtw_transients'][ $k ] ); }
+		}
+		unset( $GLOBALS['dtw_transients'][ $obs_keys[0] ] );
+		$GLOBALS['dtw_transients'][ $obs_keys[0] . '_stale' ]['retrieved'] = gmdate( 'Y-m-d\\TH:i:s\\Z', time() - $age );
+		$before = count( $GLOBALS['dtw_http'] );
+		$out    = DataTiles\Weather\station_observations( $s, 'hour', true );
+		return array( 'stale' => ! empty( $out['stale'] ), 'fetched' => count( $GLOBALS['dtw_http'] ) - $before );
+	};
+	$report['young_copy'] = $age_test( 120 );
+	$report['old_copy']   = $age_test( 3600 );
 	$html = render_shortcode( array( 'stations' => 'timeline' ) );
 	if ( preg_match( '/data-dtw-config="([^"]*)"/', $html, $m ) ) {
 		$report['config'] = json_decode( html_entity_decode( $m[1], ENT_QUOTES, 'UTF-8' ), true )['stations'];

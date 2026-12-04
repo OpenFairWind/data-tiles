@@ -54,6 +54,27 @@ export function nearestSample(series, targetMs, tolerance = sampleTolerance(seri
   return Number.isFinite(value) ? { value, time: series.t[best], deltaMs: parseTime(series.t[best]) - targetMs } : null;
 }
 
+/**
+ * Runs of consecutive finite samples, split at missing values and wherever two
+ * samples lie further apart than the tolerance, so that a chart draws no line
+ * across a gap in the record. Each run is a list of [timeMs, value].
+ */
+export function seriesSegments(series, tolerance = sampleTolerance(series?.t || [])) {
+  const runs = [];
+  let run = [];
+  let last = NaN;
+  for (let i = 0; i < (series?.t?.length || 0); i++) {
+    const t = parseTime(series.t[i]);
+    const v = series.v[i];
+    if (!Number.isFinite(t) || !Number.isFinite(v)) { if (run.length) runs.push(run); run = []; last = NaN; continue; }
+    if (run.length && !(t - last <= tolerance)) { runs.push(run); run = []; }
+    run.push([t, v]);
+    last = t;
+  }
+  if (run.length) runs.push(run);
+  return runs;
+}
+
 /** Values of one station at an instant (timeline) or latest (realtime). */
 export function stationReading(station, mode, targetMs) {
   const out = {};

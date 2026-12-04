@@ -10,6 +10,17 @@ import { LruCache, maskOutsideRange, physicalField, tileUrl } from "./weather-co
 
 export const DNT1_MEDIA_TYPE = "application/vnd.datatiles.dnt1";
 
+/** The server's own explanation of a refused request (e.g. an API key bound to another site), if it gives one. */
+async function errorDetail(response) {
+  try {
+    const body = await response.json();
+    const detail = typeof body?.detail === "string" ? body.detail : typeof body?.error === "string" ? body.error : "";
+    return detail ? ` (${detail.slice(0, 200)})` : "";
+  } catch {
+    return "";
+  }
+}
+
 export class NetCDFTileSource {
   constructor(baseUrl, options = {}) {
     this.baseUrl = String(baseUrl || "").replace(/\/+$/, "");
@@ -33,7 +44,7 @@ export class NetCDFTileSource {
 
   async discover() {
     const r = await this.fetch(`${this.baseUrl}/api/netcdf`, { headers: this.headers("application/json") });
-    if (!r.ok) throw new Error(`discovery failed: HTTP ${r.status}`);
+    if (!r.ok) throw new Error(`discovery failed: HTTP ${r.status}${await errorDetail(r)}`);
     const body = await r.json();
     if (!body || !Array.isArray(body.products)) throw new Error("discovery response has no products list");
     return body.products;

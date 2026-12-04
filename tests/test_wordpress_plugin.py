@@ -234,6 +234,25 @@ def test_station_observations_are_proxied_normalised_and_cached(tmp_path):
     assert clean["stations_url"] == "https://network.meteo.uniparthenope.it", "non-https portal URLs are refused"
     assert (clean["stations_mode"], clean["stations_refresh"], clean["stations_window"]) == ("realtime", 60, "24h")
     assert clean["stations_include"] == "ws1\nws2"
+    assert report["young_copy"] == {"stale": True, "fetched": 0}, "a recent copy is served while WP-Cron refreshes it"
+    assert report["old_copy"] == {"stale": False, "fetched": 2}, "an old copy is rebuilt in the request when WP-Cron does not run"
+
+
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_every_imported_module_has_a_versioned_url(tmp_path):
+    modules = run_harness(tmp_path, {}, "assets")["modules"]
+    base = "https://site.test/wp-content/plugins/datatiles-weather/"
+    app = modules["@datatiles/weather-explorer"]
+    assert app["src"] == base + "assets/js/weather-app.js"
+    imported = set()
+    for path in sorted((PLUGIN / "assets/js").rglob("*.js")):
+        for spec in re.findall(r'^\s*(?:import|export)\b[^;]*?from\s+"(\./[^"]+)"', path.read_text(encoding="utf-8"), re.M | re.S):
+            imported.add((path.parent / spec).resolve().relative_to(PLUGIN.resolve()).as_posix())
+    assert imported, "the module graph is non-empty"
+    for rel in sorted(imported):
+        assert modules[base + rel]["src"] == base + rel, f"{rel} is registered under its own URL for the import map"
+        assert modules[base + rel]["ver"], rel
+    assert {d["id"] for d in app["deps"]} == {base + rel for rel in imported}
 
 
 @pytest.mark.skipif(PHP is None, reason="PHP is not installed")

@@ -280,8 +280,11 @@ function station_observations( array $s, string $window, bool $series ): array {
 		return $fresh;
 	}
 	$stale = get_transient( $key . '_stale' );
-	if ( is_array( $stale ) ) {
-		// Serve the previous copy and refresh it in the background (WP-Cron).
+	$age   = is_array( $stale ) ? time() - (int) strtotime( (string) ( $stale['retrieved'] ?? '' ) ) : PHP_INT_MAX;
+	$lock  = $key . '_lock';
+	if ( is_array( $stale ) && ( $age <= stale_grace( $window ) || false !== get_transient( $lock ) ) ) {
+		// Serve the previous copy briefly and refresh it in the background (WP-Cron),
+		// or while another request is rebuilding it.
 		$args = array( $window, $series );
 		if ( ! wp_next_scheduled( 'datatiles_weather_refresh_observations', $args ) ) {
 			wp_schedule_single_event( time(), 'datatiles_weather_refresh_observations', $args );
@@ -289,7 +292,22 @@ function station_observations( array $s, string $window, bool $series ): array {
 		$stale['stale'] = true;
 		return $stale;
 	}
-	return refresh_observations( $window, $series );
+	// No copy, or one too old: WP-Cron may be disabled or unable to reach the site, so rebuild now.
+	set_transient( $lock, 1, MINUTE_IN_SECONDS );
+	$out = refresh_observations( $window, $series );
+	delete_transient( $lock );
+	return $out;
+}
+
+/**
+ * How long a superseded copy may be served while WP-Cron refreshes it: the
+ * window's cache lifetime, at least five minutes. Older copies are rebuilt in
+ * the request, so observations do not freeze where WP-Cron does not run.
+ *
+ * @param string $window Snapshot window.
+ */
+function stale_grace( string $window ): int {
+	return max( 5 * MINUTE_IN_SECONDS, station_ttl( $window ) );
 }
 
 /**

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  compatibleUnit, markerVariable, nearestSample, sampleTolerance, stationReading,
+  compatibleUnit, markerVariable, nearestSample, sampleTolerance, seriesSegments, stationReading,
 } from "../datatiles-weather/assets/js/weather-stations.js";
 
 const series = {
@@ -47,4 +47,14 @@ test("palette colours apply only to matching units", () => {
   assert.ok(compatibleUnit("degC", "degC"));
   assert.ok(!compatibleUnit("degC", "K"));
   assert.ok(!compatibleUnit("", "degC"));
+});
+
+test("chart segments break at missing values and at gaps in the record", () => {
+  const gappy = {
+    t: ["2026-12-04T09:00:00Z", "2026-12-04T09:10:00Z", "2026-12-04T09:20:00Z", "2026-12-04T09:30:00Z", "2026-12-04T13:00:00Z", "2026-12-04T13:10:00Z"],
+    v: [1, 2, null, 4, 5, 6],
+  };
+  const runs = seriesSegments(gappy);
+  assert.deepEqual(runs.map((r) => r.map(([, v]) => v)), [[1, 2], [4], [5, 6]]);
+  assert.deepEqual(seriesSegments({ t: [], v: [] }), []);
 });

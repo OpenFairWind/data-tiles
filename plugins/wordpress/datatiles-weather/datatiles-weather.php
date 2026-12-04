@@ -25,6 +25,15 @@ const OPTION      = 'datatiles_weather_settings';
 const TEXT_DOMAIN = 'datatiles-weather';
 const MODULE_ID   = '@datatiles/weather-explorer';
 const STYLE       = 'datatiles-weather';
+const MODULE_FILES = array(
+	'assets/js/weather-core.js',
+	'assets/js/weather-data.js',
+	'assets/js/weather-map.js',
+	'assets/js/weather-mosaic.js',
+	'assets/js/weather-theme.js',
+	'assets/js/weather-stations.js',
+	'assets/js/vendor/datatiles-client.js',
+);
 
 define( __NAMESPACE__ . '\PLUGIN_FILE', __FILE__ );
 define( __NAMESPACE__ . '\PLUGIN_DIR', __DIR__ );
@@ -50,7 +59,19 @@ add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), __NAMESPACE__ 
 function register_assets(): void {
 	$base = plugin_dir_url( __FILE__ );
 	wp_register_style( STYLE, $base . 'assets/css/weather.css', array(), asset_version( 'assets/css/weather.css' ) );
-	wp_register_script_module( MODULE_ID, $base . 'assets/js/weather-app.js', array(), asset_version( 'assets/js/weather-app.js' ) );
+	// The modules import one another by relative URL (so that they also run under Node's
+	// test runner). Each is registered under its unversioned URL as module ID, so that the
+	// import map WordPress prints redirects those imports to versioned URLs; otherwise a
+	// browser could pair an updated weather-app.js with a cached, older dependency.
+	$dependencies = array();
+	foreach ( MODULE_FILES as $file ) {
+		wp_register_script_module( $base . $file, $base . $file, array(), asset_version( $file ) );
+		$dependencies[] = array(
+			'id'     => $base . $file,
+			'import' => 'static',
+		);
+	}
+	wp_register_script_module( MODULE_ID, $base . 'assets/js/weather-app.js', $dependencies, asset_version( 'assets/js/weather-app.js' ) );
 	wp_register_script(
 		'datatiles-weather-editor',
 		$base . 'blocks/weather-map/editor.js',
@@ -76,20 +97,14 @@ function register_assets(): void {
 }
 
 /**
- * Asset version: the plugin version, plus the file's modification time on
- * local and development sites so that edits bypass browser caches.
+ * Asset version: the plugin version plus the file's modification time, so that
+ * an updated file bypasses browser caches even when the plugin version is unchanged.
  *
  * @param string $relative Path relative to the plugin directory.
  */
 function asset_version( string $relative ): string {
-	$type = function_exists( 'wp_get_environment_type' ) ? wp_get_environment_type() : 'production';
-	if ( in_array( $type, array( 'local', 'development' ), true ) ) {
-		$mtime = @filemtime( PLUGIN_DIR . '/' . $relative ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- missing file falls back to VERSION.
-		if ( false !== $mtime ) {
-			return VERSION . '.' . $mtime;
-		}
-	}
-	return VERSION;
+	$mtime = @filemtime( PLUGIN_DIR . '/' . $relative ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- missing file falls back to VERSION.
+	return false === $mtime ? VERSION : VERSION . '.' . $mtime;
 }
 
 /**
