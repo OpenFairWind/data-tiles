@@ -51,16 +51,26 @@ if ( 'shortcode' === $scenario ) {
 	}
 	$report['enqueued'] = $GLOBALS['dtw_enqueued'];
 } elseif ( 'catalogue' === $scenario ) {
-	$report['default_ids'] = array_column( default_catalogue(), 'id' );
+	$report['default_ids']    = array_column( default_catalogue()['layers'], 'id' );
+	$report['default_models'] = default_catalogue()['models'];
 	$report['errors']      = array(
 		'not_json'    => validate_catalogue( 'nope' ),
 		'bad_token'   => validate_catalogue( '{"layers":[{"id":"a b","product":"p","variable":"v","palette":[[0,"#000000"],[1,"#ffffff"]]}]}' ),
 		'bad_color'   => validate_catalogue( '{"layers":[{"id":"a","product":"p","variable":"v","palette":[[0,"red"],[1,"#ffffff"]]}]}' ),
 		'vector_no_v' => validate_catalogue( '{"layers":[{"id":"a","kind":"vector","product":"p","u":"U","palette":[[0,"#000000"],[1,"#ffffff"]]}]}' ),
 		'bad_range'   => validate_catalogue( '{"layers":[{"id":"a","product":"p","variable":"v","validRange":[5,1],"palette":[[0,"#000000"],[1,"#ffffff"]]}]}' ),
+		'bad_model'   => validate_catalogue( '{"models":[{"id":"m","domains":[{"id":"d01","maxZoom":"7"}]}],"layers":[{"id":"a","product":"m","variable":"v","palette":[[0,"#000000"],[1,"#ffffff"]]}]}' ),
+		'bad_scale'   => validate_catalogue( '{"layers":[{"id":"a","kind":"vector","product":"p","u":"U","v":"V","particleScale":-1,"palette":[[0,"#000000"],[1,"#ffffff"]]}]}' ),
 		'duplicate'   => validate_catalogue( '{"layers":[{"id":"a","product":"p","variable":"v","palette":[[0,"#000000"],[1,"#ffffff"]]},{"id":"a","product":"p","variable":"v","palette":[[0,"#000000"],[1,"#ffffff"]]}]}' ),
 	);
-	$ok = validate_catalogue( '{"layers":[{"id":"a","product":"p","variable":"v","label":"<script>x</script>A","extra":"dropped","icon":"evil","validRange":[0,"100"],"palette":[[0,"#000000"],[1,"#FFFFFF"]]}]}' );
-	$report['accepted'] = $ok;
+	$ok = validate_catalogue( '{"models":[{"id":"p","label":"<i>M</i>","extra":1,"domains":[{"id":"d01","maxZoom":4},{"id":"d02","maxZoom":6}]}],"layers":[{"id":"a","product":"p","variable":"v","label":"<script>x</script>A","extra":"dropped","icon":"evil","categorical":true,"sparse":0,"particleScale":"2","validRange":[0,"100"],"palette":[[0,"#000000"],[1,"#FFFFFF"]]}]}' );
+	$report['accepted']        = $ok['layers'];
+	$report['accepted_models'] = $ok['models'];
+} elseif ( 'appearance' === $scenario ) {
+	$html = render_shortcode( array( 'theme' => 'dark', 'accent' => '#0A84FF', 'aspect' => '16:9', 'interpolate' => 'false', 'domain' => 'auto' ) );
+	$report['html'] = $html;
+	if ( preg_match( '/data-dtw-config="([^"]*)"/', $html, $m ) ) {
+		$report['config'] = json_decode( html_entity_decode( $m[1], ENT_QUOTES, 'UTF-8' ), true );
+	}
 }
 echo json_encode( $report, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );

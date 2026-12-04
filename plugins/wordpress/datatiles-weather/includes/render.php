@@ -21,7 +21,8 @@ function render_block( array $attributes ): string {
 }
 
 /**
- * Shortcode handler: [datatiles_weather layer="wind" lat="40.8" lon="14.25" zoom="5" height="620" domain="d01" time="20261204Z1200" particles="true" title="…"].
+ * Shortcode handler: [datatiles_weather layer="wind" lat="40.8" lon="14.25" zoom="5" height="620" aspect="16/9"
+ * domain="auto|d01" time="20261204Z1200" particles="true" interpolate="true" theme="auto|system|light|dark" accent="#0a84ff" title="…"].
  *
  * @param array<string,string>|string $atts Shortcode attributes.
  */
@@ -35,8 +36,12 @@ function render_shortcode( $atts ): string {
 			'height'    => '',
 			'domain'    => '',
 			'time'      => '',
-			'particles' => '',
-			'title'     => '',
+			'particles'   => '',
+			'interpolate' => '',
+			'theme'       => '',
+			'accent'      => '',
+			'aspect'      => '',
+			'title'       => '',
 		),
 		is_array( $atts ) ? $atts : array(),
 		'datatiles_weather'
@@ -63,11 +68,22 @@ function build_config( array $a ): array {
 		$parts = (bool) $s['particles'];
 	}
 	$title = clean_text( $a['title'] ?? '' );
+	$interp = $a['interpolate'] ?? '';
+	$interp = is_string( $interp ) && '' !== $interp ? filter_var( $interp, FILTER_VALIDATE_BOOLEAN ) : (bool) $s['interpolate'];
+	$look   = appearance_config( $s );
+	if ( in_array( $a['theme'] ?? '', THEMES, true ) ) {
+		$look['theme'] = $a['theme'];
+	}
+	if ( '' !== clean_color( $a['accent'] ?? '' ) ) {
+		$look['accent'] = clean_color( $a['accent'] );
+	}
+	$cat = catalogue();
 
 	return array(
 		'serverUrl'    => $s['server_url'],
 		'title'        => '' !== $title ? $title : $s['title'],
-		'layers'       => catalogue(),
+		'layers'       => $cat['layers'],
+		'models'       => $cat['models'],
 		'initialLayer' => '' !== $layer ? $layer : $s['default_layer'],
 		'initialTime'  => $time,
 		'domain'       => '' !== $token( $a['domain'] ?? '' ) ? $a['domain'] : $s['default_domain'],
@@ -80,6 +96,8 @@ function build_config( array $a ): array {
 		'maxDays'      => (int) $s['max_days'],
 		'opacity'      => (float) $s['opacity'],
 		'particles'    => (bool) $parts,
+		'interpolate'  => (bool) $interp,
+		'appearance'   => $look,
 		'basemap'      => array(
 			'enabled'     => (bool) $s['basemap_enabled'] && '' !== $s['basemap_url'],
 			'url'         => $s['basemap_url'],
@@ -108,13 +126,14 @@ function strings(): array {
 		'layers'           => __( 'Layers', 'datatiles-weather' ),
 		'particles'        => __( 'Particles', 'datatiles-weather' ),
 		'isolines'         => __( 'Isolines', 'datatiles-weather' ),
-		'smooth'           => __( 'Smooth display', 'datatiles-weather' ),
+		'smooth'           => __( 'Interpolate when zooming', 'datatiles-weather' ),
+		'auto'             => __( 'Auto', 'datatiles-weather' ),
 		'info'             => __( 'About this layer', 'datatiles-weather' ),
 		'close'            => __( 'Close', 'datatiles-weather' ),
 		'zoomIn'           => __( 'Zoom in', 'datatiles-weather' ),
 		'zoomOut'          => __( 'Zoom out', 'datatiles-weather' ),
 		'fullscreen'       => __( 'Full screen', 'datatiles-weather' ),
-		'model'            => __( 'Model', 'datatiles-weather' ),
+		'model'            => __( 'Domain', 'datatiles-weather' ),
 		'timeline'         => __( 'Forecast time', 'datatiles-weather' ),
 		'unit'             => __( 'Change unit', 'datatiles-weather' ),
 		'noData'           => __( 'No data at this location', 'datatiles-weather' ),
@@ -150,13 +169,23 @@ function render_map( array $a, bool $is_block ): string {
 	wp_enqueue_style( STYLE );
 	wp_enqueue_script_module( MODULE_ID );
 
-	$height = (int) bounded_float( ( $a['height'] ?? '' ) === '' ? null : $a['height'], 320, 2000, $s['height'] );
-	$config = wp_json_encode( build_config( $a ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+	$height = (int) bounded_float( ( $a['height'] ?? '' ) === '' ? null : $a['height'], 240, 2000, $s['height'] );
+	$cfg    = build_config( $a );
+	$config = wp_json_encode( $cfg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+	$aspect = clean_aspect( $a['aspect'] ?? '' );
+	$aspect = '' !== $aspect ? $aspect : $s['aspect'];
 	$attrs  = array(
-		'class'          => 'dtw-root',
-		'style'          => '--dtw-height:' . $height . 'px',
+		'class'           => 'dtw-root',
+		'style'           => '--dtw-height:' . $height . 'px' . ( '' !== $aspect ? ';--dtw-aspect:' . $aspect : '' ),
 		'data-dtw-config' => $config,
 	);
+	if ( '' !== $aspect ) {
+		$attrs['data-dtw-aspect'] = $aspect;
+	}
+	if ( in_array( $cfg['appearance']['theme'], array( 'light', 'dark' ), true ) ) {
+		// A fixed preset is applied before the module loads to avoid a flash of the other theme.
+		$attrs['data-dtw-theme'] = $cfg['appearance']['theme'];
+	}
 	$wrapper = $is_block && function_exists( 'get_block_wrapper_attributes' )
 		? get_block_wrapper_attributes( $attrs )
 		: implode( ' ', array_map( static fn( $k, $v ) => $k . '="' . esc_attr( $v ) . '"', array_keys( $attrs ), $attrs ) );

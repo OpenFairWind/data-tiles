@@ -8,24 +8,28 @@
  */
 import {
   ENDPOINT, TILE_SIZE, availableLayers, buildLut, canonicalUnit, colorizeField, compass, compilePalette,
-  convert, domainsFor, formatFrameTime, formatValue, framesFor, isolineSegments, layerVariables,
-  legendTicks, LruCache, mulberry32, nearestFrame, parseFrameTime, timelineDays, unitOptions, vectorMagnitude,
+  convert, formatFrameTime, formatValue, framesFor, isolineSegments, layerVariables, legendTicks, LruCache,
+  mulberry32, nearestFrame, parseFrameTime, resolveModels, timelineDays, unitOptions, vectorMagnitude,
   windFromDirection, worldToTilePixel,
 } from "./weather-core.js";
 import { NetCDFTileSource } from "./weather-data.js";
 import { SlippyMap, clamp } from "./weather-map.js";
+import { CoverageIndex, activeDomains, isEmptyField, resampleInto, sourceRegion } from "./weather-mosaic.js";
+import { followTheme } from "./weather-theme.js";
 
 const STRINGS = {
   loading: "Loading numeric tiles…",
   discoveryFailed: "The DataTiles server could not be reached or declared no NetCDF products.",
   noLayers: "No configured layer matches the products and variables declared by the DataTiles server.",
   play: "Play forecast", pause: "Pause", layers: "Layers", particles: "Particles", isolines: "Isolines",
-  smooth: "Smooth display", info: "About this layer", close: "Close", zoomIn: "Zoom in", zoomOut: "Zoom out",
-  fullscreen: "Full screen", model: "Model", timeline: "Forecast time", unit: "Change unit",
-  noData: "No data at this location", noFrames: "The DataTiles server lists no frames for this model domain.", notice: "Uncertified numerical model output. Not for navigation.",
+  smooth: "Interpolate when zooming", info: "About this layer", close: "Close", zoomIn: "Zoom in", zoomOut: "Zoom out",
+  fullscreen: "Full screen", model: "Domain", auto: "Auto", timeline: "Forecast time", unit: "Change unit",
+  noData: "No data at this location", noFrames: "The DataTiles server lists no frames for this model domain.",
+  notice: "Uncertified numerical model output. Not for navigation.",
   source: "Source", storedUnit: "Stored unit", serverDerivation: "Server derivation", clientPortrayal: "Client portrayal",
   hintWheel: "Use Ctrl + scroll to zoom the map", hintWheelMac: "Use ⌘ + scroll to zoom the map",
-  hintTouch: "Use two fingers to move the map", pointForecast: "Point forecast", from: "from", map: "Interactive weather map", tileError: "Some tiles failed to load",
+  hintTouch: "Use two fingers to move the map", pointForecast: "Point forecast", from: "from",
+  map: "Interactive weather map", tileError: "Some tiles failed to load",
 };
 
 const ICONS = {
@@ -36,12 +40,17 @@ const ICONS = {
   cloud: "M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.6 1.5A3.3 3.3 0 0 0 7 18z",
   rain: "M7 14h10a4 4 0 0 0 0-8 6 6 0 0 0-11.6 1.5A3.3 3.3 0 0 0 7 14zM8 17l-1 3M12 17l-1 3M16 17l-1 3",
   wave: "M2 12c2.5 0 2.5-3 5-3s2.5 3 5 3 2.5-3 5-3 2.5 3 5 3M2 17c2.5 0 2.5-3 5-3s2.5 3 5 3 2.5-3 5-3 2.5 3 5 3",
+  current: "M3 7h13l-3-3M3 7l0 0M21 17H8l3 3M5 12h14",
+  particles: "M6 7h.01M12 5h.01M18 8h.01M8 13h.01M15 12h.01M5 18h.01M11 18h.01M18 17h.01",
   layers: "M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5",
   info: "M12 8h.01M11 12h1v5h1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
   play: "M8 5v14l11-7z", pause: "M7 5h4v14H7zM13 5h4v14h-4z",
   plus: "M12 5v14M5 12h14", minus: "M5 12h14", expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   close: "M6 6l12 12M18 6L6 18",
 };
+
+const UNIT_LABELS = { "m s-1": "m/s", degC: "°C", hPa: "hPa", "%": "%", m: "m", mm: "mm", degree: "°", s: "s", 1: "1" };
+const CONTROLS = ["title", "layers", "model", "legend", "timeline", "zoom", "info"];
 
 /* ------------------------------------------------------------------ */
 /* DOM helpers (no HTML parsing of server- or admin-supplied strings). */
@@ -71,7 +80,7 @@ function icon(name) {
   return svg;
 }
 
-const UNIT_LABELS = { "m s-1": "m/s", degC: "°C", hPa: "hPa", "%": "%", m: "m", mm: "mm", degree: "°" };
+const sameUnit = (a, b) => (canonicalUnit(a || "") || "") === (canonicalUnit(b || "") || "");
 
 /* ------------------------------------------------------------------ */
 /* Explorer.                                                          */
@@ -87,15 +96,20 @@ export class WeatherExplorer {
       if (Array.isArray(layer.validRange)) for (const v of layerVariables(layer)) validRanges.set(`${layer.product}|${v}`, layer.validRange);
     }
     this.source = new NetCDFTileSource(this.cfg.serverUrl, { cacheSize: this.cfg.cacheTiles, validRanges });
+    this.coverage = new CoverageIndex();
+    this.composites = new LruCache(this.cfg.cacheTiles);
     this.colorized = new LruCache(this.cfg.cacheTiles);
     this.stale = new Map();
     this.isoCache = new LruCache(96);
     this.state = {
-      products: [], layers: [], layer: null, domain: null, frames: [], frame: null, playing: false,
+      products: [], models: new Map(), layers: [], layer: null, model: null, domainMode: this.cfg.domain || "auto",
+      frames: [], domainFrames: new Map(), frame: null, playing: false, shownDomain: null,
       particles: this.cfg.particles && !matchMedia("(prefers-reduced-motion: reduce)").matches,
-      isolines: null, smooth: this.cfg.smooth, units: loadUnits(), storedUnit: {}, pending: 0, errors: 0,
+      isolines: null, interpolate: this.cfg.interpolate, units: loadUnits(), storedUnit: {}, pending: 0,
     };
+    this.applyAppearance();
     this.buildDom();
+    this.theme = followTheme(root, () => this.themeMode || this.cfg.appearance.theme, this.cfg.appearance, () => this.map?.changed());
     this.map = new SlippyMap(this.mapEl, {
       center: this.cfg.center, zoom: this.cfg.zoom, minZoom: this.cfg.minZoom, maxZoom: this.cfg.maxZoom,
       basemap: this.cfg.basemap.enabled ? this.cfg.basemap : null, cooperative: this.cfg.cooperative,
@@ -104,7 +118,30 @@ export class WeatherExplorer {
     this.map.on("move", () => { this.clearParticles(); this.placePicker(); });
     this.map.on("click", (e) => this.pick(e));
     this.map.on("hint", (kind) => this.showHint(kind));
+    this.resizeObserver = new ResizeObserver(() => this.onResize());
+    this.resizeObserver.observe(this.root);
     this.start();
+  }
+
+  /* ---------------- appearance ---------------- */
+
+  applyAppearance() {
+    const a = this.cfg.appearance;
+    const style = this.root.style;
+    if (a.accent) style.setProperty("--dtw-accent", a.accent);
+    if (a.accentText) style.setProperty("--dtw-accent-fg", a.accentText);
+    if (a.radius !== null) style.setProperty("--dtw-radius", `${a.radius}px`);
+    if (a.font) style.setProperty("--dtw-font", a.font);
+    if (a.panelOpacity !== null) style.setProperty("--dtw-panel-alpha", String(a.panelOpacity));
+    if (a.scale !== null) style.setProperty("--dtw-scale", String(a.scale));
+    for (const c of CONTROLS) this.root.classList.toggle(`dtw-no-${c}`, a.controls[c] === false);
+    this.root.classList.toggle("dtw-no-basemap-blend", a.basemapBlend === false);
+  }
+
+  /** Programmatic theme override: "light" | "dark" | "auto" | "system" | null (configured mode). */
+  setTheme(mode) {
+    this.themeMode = mode || null;
+    this.theme.apply();
   }
 
   /* ---------------- DOM ---------------- */
@@ -116,22 +153,25 @@ export class WeatherExplorer {
     this.mapEl = h("div", { class: "dtw-mapbox", role: "application", "aria-label": t("map") });
 
     this.layerList = h("div", { class: "dtw-layer-list", role: "radiogroup", "aria-label": t("layers") });
-    this.toggleParticles = switchControl(t("particles"), (on) => { this.state.particles = on; this.clearParticles(); this.syncParticles(); });
+    this.toggleParticles = switchControl(t("particles"), (on) => { this.state.particles = on; this.clearParticles(true); });
     this.toggleIsolines = switchControl(t("isolines"), (on) => { this.state.isolines = on; this.map.changed(); });
-    this.toggleSmooth = switchControl(t("smooth"), (on) => { this.state.smooth = on; this.map.changed(); });
+    this.toggleSmooth = switchControl(t("smooth"), (on) => { this.state.interpolate = on; this.refreshInfo(); this.map.changed(); });
     this.menuButton = h("button", { class: "dtw-btn dtw-menu-toggle", type: "button", "aria-expanded": "false", "aria-label": t("layers"),
       onclick: () => this.toggleMenu() }, icon("layers"));
+    this.infoButton = h("button", { class: "dtw-btn dtw-info-btn", type: "button", onclick: () => this.toggleInfo(true) }, icon("info"), h("span", {}, t("info")));
     this.menu = h("nav", { class: "dtw-ui dtw-menu", "aria-label": t("layers") },
       this.menuButton,
       h("div", { class: "dtw-menu-body" }, this.layerList,
         h("div", { class: "dtw-toggles" }, this.toggleParticles.el, this.toggleIsolines.el, this.toggleSmooth.el),
-        h("button", { class: "dtw-btn dtw-info-btn", type: "button", onclick: () => this.toggleInfo(true) }, icon("info"), h("span", {}, t("info")))));
+        this.infoButton));
 
-    this.modelSelect = h("select", { class: "dtw-select", "aria-label": t("model"), onchange: () => this.setDomain(this.modelSelect.value) });
+    this.modelName = h("span", { class: "dtw-model-name" });
+    this.domainShown = h("span", { class: "dtw-domain-shown", "aria-live": "polite" });
+    this.modelSelect = h("select", { class: "dtw-select", "aria-label": t("model"), onchange: () => this.setDomainMode(this.modelSelect.value) });
     this.title = h("div", { class: "dtw-title" });
     this.header = h("div", { class: "dtw-ui dtw-header" },
       h("div", { class: "dtw-brand" }, this.cfg.title), this.title,
-      h("label", { class: "dtw-model" }, h("span", {}, t("model")), this.modelSelect));
+      h("label", { class: "dtw-model" }, this.modelName, this.modelSelect, this.domainShown));
 
     this.zoomBox = h("div", { class: "dtw-ui dtw-zoom" },
       h("button", { class: "dtw-btn", type: "button", "aria-label": t("zoomIn"), onclick: () => this.zoomBy(1) }, icon("plus")),
@@ -157,14 +197,23 @@ export class WeatherExplorer {
     this.picker = h("div", { class: "dtw-ui dtw-picker", hidden: true, role: "dialog", "aria-live": "polite" });
     this.info = h("aside", { class: "dtw-ui dtw-info", hidden: true, "aria-label": t("info") });
     this.progress = h("div", { class: "dtw-progress", "aria-hidden": "true" });
-    this.status = h("div", { class: "dtw-status", role: "status", "aria-live": "polite" });
+    this.status = h("div", { class: "dtw-status", role: "status", "aria-live": "polite", hidden: true });
     this.hint = h("div", { class: "dtw-hint", "aria-hidden": "true" });
     const credits = [this.cfg.attribution, this.cfg.basemap.enabled ? this.cfg.basemap.attribution : ""].filter(Boolean).join(" · ");
     this.footer = h("div", { class: "dtw-ui dtw-footer" }, h("strong", {}, t("notice")), credits ? h("span", {}, credits) : null);
 
     this.root.append(this.mapEl, this.progress, this.header, this.menu, this.zoomBox, this.legend,
       this.timeline, this.picker, this.info, this.hint, this.status, this.footer);
-    this.root.addEventListener("keydown", (e) => { if (e.key === "Escape") { this.closePicker(); this.toggleInfo(false); } });
+    this.root.addEventListener("keydown", (e) => { if (e.key === "Escape") { this.closePicker(); this.toggleInfo(false); this.toggleMenu(false); } });
+  }
+
+  onResize() {
+    const w = this.root.clientWidth;
+    this.root.classList.toggle("dtw-compact", w <= 720);
+    if (w > 720) this.toggleMenu(false);
+    this.layoutTimeline();
+    this.particles = null;
+    this.placePicker();
   }
 
   toggleMenu(force) {
@@ -206,13 +255,21 @@ export class WeatherExplorer {
       this.setStatus(`${this.t("discoveryFailed")} (${err.message})`, "error");
       return;
     }
+    this.state.models = resolveModels(this.cfg.models, this.state.products, this.cfg.maxDataZoom);
     this.state.layers = availableLayers(this.cfg.layers, this.state.products);
     if (!this.state.layers.length) { this.setStatus(this.t("noLayers"), "error"); return; }
-    this.layerList.replaceChildren(...this.state.layers.map((layer) => {
-      const b = h("button", { class: "dtw-layer", type: "button", role: "radio", "aria-checked": "false", "data-layer": layer.id,
-        onclick: () => this.setLayer(layer.id) }, icon(layer.icon), h("span", {}, layer.label));
-      return b;
-    }));
+    const groups = [];
+    for (const layer of this.state.layers) {
+      let g = groups.find((x) => x.product === layer.product);
+      if (!g) groups.push((g = { product: layer.product, layers: [] }));
+      g.layers.push(layer);
+    }
+    this.layerList.replaceChildren(...groups.flatMap((g) => [
+      groups.length > 1 ? h("div", { class: "dtw-group", role: "presentation" }, this.state.models.get(g.product)?.label || g.product) : null,
+      ...g.layers.map((layer) => h("button", { class: "dtw-layer", type: "button", role: "radio", "aria-checked": "false",
+        "data-layer": layer.id, onclick: () => { this.setLayer(layer.id); if (this.root.classList.contains("dtw-compact")) this.toggleMenu(false); } },
+      icon(layer.icon), h("span", {}, layer.label))),
+    ]).filter(Boolean));
     const initial = this.state.layers.find((l) => l.id === this.cfg.initialLayer) || this.state.layers[0];
     this.setStatus("");
     this.setLayer(initial.id);
@@ -223,57 +280,68 @@ export class WeatherExplorer {
     return this.state.products.find((p) => p.id === id);
   }
 
+  model() {
+    return this.state.models.get(this.state.layer.product);
+  }
+
   setLayer(id) {
     const layer = this.state.layers.find((l) => l.id === id);
     if (!layer) return;
     const previousTime = this.state.frame;
+    const modelChanged = !this.state.layer || this.state.layer.product !== layer.product;
     this.state.layer = layer;
-    this.palette = compilePalette(layer.palette);
+    this.palette = compilePalette(layer.palette, { step: layer.categorical });
     this.lut = buildLut(this.palette);
     this.state.isolines = layer.isolines ? Boolean(layer.isolines.default) : false;
     this.toggleIsolines.set(this.state.isolines, !layer.isolines);
     this.toggleParticles.set(this.state.particles, layer.kind !== "vector");
-    this.toggleSmooth.set(this.state.smooth, false);
-    for (const b of this.layerList.children) b.setAttribute("aria-checked", String(b.dataset.layer === id));
+    this.toggleSmooth.set(this.state.interpolate, Boolean(layer.categorical));
+    for (const b of this.layerList.querySelectorAll(".dtw-layer")) b.setAttribute("aria-checked", String(b.dataset.layer === id));
     this.title.textContent = layer.quantity || layer.label;
-    const product = this.product();
-    const domains = domainsFor(product);
-    const domain = domains.includes(this.state.domain) ? this.state.domain
-      : domains.includes(this.cfg.domain) ? this.cfg.domain : domains[0];
-    this.modelSelect.replaceChildren(...domains.map((d) => h("option", { value: d }, `${layer.product} · ${d}`)));
-    this.setDomain(domain, previousTime);
+    const model = this.model();
+    this.modelName.textContent = model.label;
+    const options = [{ value: "auto", label: model.domains.length > 1 ? `${this.t("auto")} (${model.domains.map((d) => d.id).join(" → ")})` : this.t("auto") }]
+      .concat(model.domains.map((d) => ({ value: d.id, label: d.id })));
+    this.modelSelect.replaceChildren(...options.map((o) => h("option", { value: o.value }, o.label)));
+    if (modelChanged && this.state.domainMode !== "auto" && !model.domains.some((d) => d.id === this.state.domainMode)) this.state.domainMode = "auto";
+    this.modelSelect.value = this.state.domainMode;
+    this.modelSelect.parentElement.classList.toggle("dtw-single-domain", model.domains.length < 2);
     this.renderLegend();
     this.closePicker();
-    if (!this.info.hidden) this.renderInfo();
+    this.clearParticles(true);
+    if (modelChanged) this.loadFrames(previousTime);
+    else { this.map.changed(); this.refreshInfo(); }
   }
 
-  async setDomain(domain, preferredTime = this.state.frame) {
-    const token = (this.domainToken = (this.domainToken || 0) + 1);
-    this.state.domain = domain;
-    this.modelSelect.value = domain;
+  setDomainMode(mode) {
+    this.state.domainMode = mode;
+    this.loadFrames(this.state.frame);
+  }
+
+  /** Frames of every domain; the timeline follows the coarsest participating domain. */
+  async loadFrames(preferredTime) {
+    const token = (this.frameToken = (this.frameToken || 0) + 1);
     this.stopPlay();
-    let frames;
+    const model = this.model();
+    let lists;
     try {
-      frames = await this.listFrames(this.state.layer.product, domain);
+      lists = await Promise.all(model.domains.map((d) => this.listFrames(model.id, d.id)));
     } catch (err) {
-      if (token === this.domainToken) this.setStatus(`${this.t("discoveryFailed")} (${err.message})`, "error");
+      if (token === this.frameToken) this.setStatus(`${this.t("discoveryFailed")} (${err.message})`, "error");
       return;
     }
-    if (token !== this.domainToken) return;
-    this.state.frames = frames;
-    if (!frames.length) {
-      this.setStatus(this.t("noFrames"), "error");
-      return;
-    }
+    if (token !== this.frameToken) return;
+    this.state.domainFrames = new Map(model.domains.map((d, i) => [d.id, new Set(lists[i])]));
+    const base = this.state.domainMode === "auto" ? lists.find((l) => l.length) || [] : lists[model.domains.findIndex((d) => d.id === this.state.domainMode)] || [];
+    this.state.frames = base;
+    if (!base.length) { this.setStatus(this.t("noFrames"), "error"); return; }
     this.setStatus("");
-    const useConfigured = !this.started && this.cfg.initialTime && frames.includes(this.cfg.initialTime);
+    const useConfigured = !this.started && this.cfg.initialTime && base.includes(this.cfg.initialTime);
     this.started = true;
-    const initial = useConfigured ? this.cfg.initialTime : nearestFrame(frames, preferredTime ?? nowStamp());
     this.renderTimeline();
-    this.setFrame(initial);
+    this.setFrame(useConfigured ? this.cfg.initialTime : nearestFrame(base, preferredTime ?? nowStamp()));
   }
 
-  /** Frame stamps for the timeline: inline (server 1.3) or per-day listings (server 1.4). */
   async listFrames(productId, domain) {
     const key = `${productId}|${domain}`;
     this.frameCache = this.frameCache || new Map();
@@ -285,8 +353,8 @@ export class WeatherExplorer {
     } else {
       const latest = await this.source.frames(productId, domain);
       const days = timelineDays(latest.date, new Date(), this.cfg.maxDays);
-      const lists = await Promise.all(days.map((d) => (d === latest.date ? latest : this.source.frames(productId, domain, d))));
-      frames = [...new Set(lists.flatMap((l) => l.frames))].sort();
+      const all = await Promise.all(days.map((d) => (d === latest.date ? latest : this.source.frames(productId, domain, d))));
+      frames = [...new Set(all.flatMap((l) => l.frames))].sort();
     }
     this.frameCache.set(key, frames);
     return frames;
@@ -297,8 +365,7 @@ export class WeatherExplorer {
     this.state.frame = time;
     const i = this.state.frames.indexOf(time);
     const n = this.state.frames.length;
-    const pos = n > 1 ? i / (n - 1) : 0.5;
-    this.handle.style.left = `${pos * 100}%`;
+    this.handle.style.left = `${(n > 1 ? i / (n - 1) : 0.5) * 100}%`;
     const label = formatFrameTime(time, this.cfg.locale);
     this.handle.firstChild.textContent = label;
     this.track.setAttribute("aria-valuemax", String(Math.max(0, n - 1)));
@@ -308,7 +375,7 @@ export class WeatherExplorer {
     this.clearParticles();
     this.map.changed();
     if (this.pickState) this.updatePicker();
-    if (!this.info.hidden) this.renderInfo();
+    this.refreshInfo();
   }
 
   /* ---------------- timeline ---------------- */
@@ -316,7 +383,8 @@ export class WeatherExplorer {
   renderTimeline() {
     const frames = this.state.frames;
     const n = frames.length;
-    this.trackTicks.replaceChildren(...frames.map((f, i) => h("span", { style: `left:${n > 1 ? (100 * i) / (n - 1) : 50}%` })));
+    const pos = (i) => `left:${n > 1 ? (100 * i) / (n - 1) : 50}%`;
+    this.trackTicks.replaceChildren(...frames.map((f, i) => h("span", { style: pos(i) })));
     const days = [];
     let lastDay = null;
     frames.forEach((f, i) => {
@@ -325,12 +393,30 @@ export class WeatherExplorer {
       if (key !== lastDay) {
         lastDay = key;
         const label = d ? new Intl.DateTimeFormat(this.cfg.locale, { weekday: "short", day: "2-digit", timeZone: "UTC" }).format(d) : f;
-        days.push(h("span", { style: `left:${n > 1 ? (100 * i) / (n - 1) : 50}%` }, label));
+        days.push(h("span", { style: pos(i), "data-index": i }, label));
       }
     });
     this.trackDays.replaceChildren(...days);
     this.playButton.disabled = n < 2;
     this.timeline.classList.toggle("dtw-single", n < 2);
+    this.layoutTimeline();
+  }
+
+  /** Hide day labels that would overlap at the current width (responsive thinning). */
+  layoutTimeline() {
+    const width = this.track.clientWidth;
+    const labels = [...this.trackDays.children];
+    if (!labels.length || !width) return;
+    const n = Math.max(1, this.state.frames.length - 1);
+    for (const el of labels) el.hidden = false;
+    const widths = labels.map((el) => el.offsetWidth || el.textContent.length * 7 + 6);
+    let lastRight = -Infinity;
+    labels.forEach((el, i) => {
+      const x = (Number(el.dataset.index) / n) * width;
+      const show = x >= lastRight + 6 && (i === 0 || x + widths[i] <= width + 2);
+      el.hidden = !show;
+      if (show) lastRight = x + widths[i];
+    });
   }
 
   bindTimeline() {
@@ -352,8 +438,7 @@ export class WeatherExplorer {
       if (!(e.key in map)) return;
       e.preventDefault();
       this.stopPlay();
-      const j = clamp(map[e.key], 0, this.state.frames.length - 1);
-      this.setFrame(this.state.frames[j]);
+      this.setFrame(this.state.frames[clamp(map[e.key], 0, this.state.frames.length - 1)]);
     });
   }
 
@@ -382,45 +467,111 @@ export class WeatherExplorer {
     }
   }
 
-  /** Load every visible tile of a frame before the timeline advances to it. */
   preload(time) {
-    const z = this.dataZoom();
+    const dz = this.dataZoom();
     const jobs = [];
-    for (const t of this.map.visibleTiles(z)) {
-      for (const variable of layerVariables(this.state.layer)) jobs.push(this.loadField(variable, time, t).catch(() => null));
+    for (const t of this.map.visibleTiles(dz)) {
+      for (const d of this.domainsAt(dz, time)) {
+        const r = sourceRegion(dz, t.x, t.y, Math.min(dz, d.maxZoom));
+        for (const variable of layerVariables(this.state.layer)) jobs.push(this.loadSource(variable, d, time, r).catch(() => null));
+      }
     }
     return Promise.all(jobs);
   }
 
-  /* ---------------- data access ---------------- */
+  /* ---------------- data access: domains and mosaic ---------------- */
 
   dataZoom() {
-    return clamp(Math.floor(this.map.zoom + 0.3), this.cfg.minDataZoom, this.cfg.maxDataZoom);
+    return clamp(Math.floor(this.map.zoom + 0.3), this.cfg.minDataZoom, this.cfg.maxViewDataZoom);
   }
 
-  query(variable, time, t) {
-    return { product: this.state.layer.product, domain: this.state.domain, time, variable, z: t.z, x: t.x, y: t.y };
+  /** Domains participating at data zoom dz for a frame (coarse to fine). */
+  domainsAt(dz, time = this.state.frame) {
+    const model = this.model();
+    const withFrame = model.domains.filter((d) => this.state.domainFrames.get(d.id)?.has(time));
+    return activeDomains(withFrame, dz, this.state.domainMode);
   }
 
-  loadField(variable, time, t) {
-    const q = this.query(variable, time, t);
-    if (this.source.peek(q) !== undefined) return Promise.resolve(this.source.peek(q));
+  scope(variable, domain) {
+    return `${this.state.layer.product}|${domain.id}|${variable}`;
+  }
+
+  sourceQuery(variable, domain, time, r) {
+    return { product: this.state.layer.product, domain: domain.id, time, variable, z: r.z, x: r.x, y: r.y };
+  }
+
+  /** "empty" | undefined (not loaded) | field */
+  peekSource(variable, domain, time, r) {
+    const trust = this.state.layer.sparse ? r.z : domain.maxZoom - 1;
+    if (this.coverage.knownEmpty(this.scope(variable, domain), r.z, r.x, r.y, trust)) return "empty";
+    const f = this.source.peek(this.sourceQuery(variable, domain, time, r));
+    if (f === null) return "empty";
+    return f;
+  }
+
+  loadSource(variable, domain, time, r) {
+    const peek = this.peekSource(variable, domain, time, r);
+    if (peek !== undefined) return Promise.resolve(peek === "empty" ? null : peek);
     this.state.pending++;
     this.updateProgress();
-    return this.source.load(q).then((field) => {
-      if (field && field.unit !== undefined) this.noteStoredUnit(variable, field.unit);
+    const scope = this.scope(variable, domain);
+    return this.source.load(this.sourceQuery(variable, domain, time, r)).then((field) => {
+      if (!field || isEmptyField(field)) { this.coverage.markEmpty(scope, r.z, r.x, r.y); return null; }
+      this.noteStoredUnit(variable, field.unit);
       return field;
     }).catch((err) => {
-      if (err.name !== "CancelledError") {
-        this.state.errors++;
-        this.setStatus(`${this.t("tileError")}: ${err.message}`, "error");
-      }
+      if (err.name !== "CancelledError") this.setStatus(`${this.t("tileError")}: ${err.message}`, "error");
       throw err;
     }).finally(() => {
       this.state.pending--;
       this.updateProgress();
       this.map.changed();
     });
+  }
+
+  /**
+   * Composite physical field of one variable on view tile t (zoom dz): finer
+   * domains overwrite coarser ones where finite. Returns undefined while no
+   * domain has data yet, null when no domain covers the tile.
+   */
+  composite(variable, time, t) {
+    const dz = t.z;
+    const domains = this.domainsAt(dz, time);
+    const interp = this.state.interpolate && !this.state.layer.categorical;
+    const parts = domains.map((d) => {
+      const r = sourceRegion(dz, t.x, t.y, Math.min(dz, d.maxZoom));
+      const f = this.peekSource(variable, d, time, r);
+      if (f === undefined) this.loadSource(variable, d, time, r).catch(() => {});
+      return { d, r, f };
+    });
+    const sig = parts.map((p) => (p.f === undefined ? "P" : p.f === "empty" ? "E" : "L")).join("");
+    const key = `${this.state.layer.product}|${variable}|${time}|${dz}/${t.x}/${t.y}|${this.state.domainMode}|${interp ? 1 : 0}`;
+    const cached = this.composites.get(key);
+    if (cached && cached.sig === sig) return cached.field;
+    if (!sig.includes("L")) return sig.includes("P") ? undefined : null;
+    const size = TILE_SIZE;
+    const data = new Float32Array(size * size).fill(NaN);
+    const domainIndex = new Uint8Array(size * size).fill(255);
+    for (const p of parts) if (p.f && p.f !== "empty") resampleInto(data, domainIndex, p.d.index, p.f, p.r, interp);
+    const field = { width: size, height: size, data, domainIndex, domains: parts.map((p) => p.d), complete: !sig.includes("P"), sig };
+    this.composites.set(key, { sig, field });
+    return field;
+  }
+
+  layerComposite(time, t) {
+    const layer = this.state.layer;
+    if (layer.kind === "vector") {
+      const u = this.composite(layer.u, time, t);
+      const v = this.composite(layer.v, time, t);
+      if (u === null || v === null) return null;
+      if (!u || !v) return undefined;
+      const key = `${u.sig}|${v.sig}`;
+      if (!u.magnitude || u.magnitudeKey !== key) { u.magnitude = vectorMagnitude(u, v); u.magnitudeKey = key; }
+      return { scalar: { ...u.magnitude, domainIndex: u.domainIndex }, u, v, sig: key, complete: u.complete && v.complete, domains: u.domains };
+    }
+    const f = this.composite(layer.variable, time, t);
+    if (!f) return f;
+    return { scalar: f, sig: f.sig, complete: f.complete, domains: f.domains };
   }
 
   noteStoredUnit(variable, unit) {
@@ -433,82 +584,62 @@ export class WeatherExplorer {
     this.progress.classList.toggle("dtw-active", this.state.pending > 0);
   }
 
-  /** Return the physical field (or derived magnitude) for the active layer, or undefined. */
-  layerField(time, t) {
-    const layer = this.state.layer;
-    if (layer.kind === "vector") {
-      const u = this.source.peek(this.query(layer.u, time, t));
-      const v = this.source.peek(this.query(layer.v, time, t));
-      if (u === null || v === null) return null;
-      if (!u || !v) return undefined;
-      return { u, v, scalar: vectorMagnitude(u, v) };
-    }
-    const f = this.source.peek(this.query(layer.variable, time, t));
-    if (f === null) return null;
-    return f ? { scalar: f } : undefined;
-  }
-
-  ensureLayerTiles(time, t) {
-    for (const variable of layerVariables(this.state.layer)) {
-      if (this.source.peek(this.query(variable, time, t)) === undefined) this.loadField(variable, time, t).catch(() => {});
-    }
-  }
-
   /* ---------------- rendering ---------------- */
 
   render() {
-    if (!this.state.layer || !this.state.frame) return;
+    if (!this.state.layer || !this.state.frame || !this.state.domainFrames.size) return;
     const map = this.map;
     const { ctx } = map.layer("field");
     ctx.clearRect(0, 0, map.width, map.height);
-    ctx.imageSmoothingEnabled = this.state.smooth;
+    ctx.imageSmoothingEnabled = this.state.interpolate && !this.state.layer.categorical;
     ctx.imageSmoothingQuality = "high";
     ctx.globalAlpha = this.cfg.opacity;
-    const z = this.dataZoom();
+    const dz = this.dataZoom();
     const time = this.state.frame;
-    const layerKey = `${this.state.layer.id}|${this.state.domain}`;
-    const tiles = map.visibleTiles(z);
+    const layerKey = `${this.state.layer.id}|${this.state.domainMode}|${this.state.interpolate ? 1 : 0}`;
     const iso = map.layer("isolines").ctx;
     iso.clearRect(0, 0, map.width, map.height);
     const drawIso = this.state.isolines && this.state.layer.isolines;
 
-    for (const t of tiles) {
+    for (const t of map.visibleTiles(dz)) {
       const r = map.tileRect(t.z, t.ux, t.y);
       const pos = `${t.z}/${t.x}/${t.y}`;
-      const key = `${layerKey}|${time}|${pos}`;
-      let canvas = this.colorized.get(key);
-      if (!canvas) {
-        const f = this.layerField(time, t);
-        if (f === undefined) this.ensureLayerTiles(time, t);
-        else if (f) canvas = this.colorized.set(key, this.colorize(f.scalar));
+      const lc = this.layerComposite(time, t);
+      let canvas = null;
+      if (lc) {
+        const key = `${layerKey}|${time}|${pos}|${lc.sig}`;
+        canvas = this.colorized.get(key) || this.colorized.set(key, this.colorize(lc.scalar));
       }
       if (canvas) {
         this.stale.set(`${layerKey}|${pos}`, canvas);
         ctx.drawImage(canvas, r.x, r.y, r.size + 0.5, r.size + 0.5);
-      } else {
-        const fallback = this.stale.get(`${layerKey}|${pos}`) || this.ancestor(layerKey, time, t);
-        if (fallback) ctx.drawImage(fallback.canvas || fallback, ...(fallback.src || []), r.x, r.y, r.size + 0.5, r.size + 0.5);
+      } else if (lc === undefined) {
+        const fallback = this.stale.get(`${layerKey}|${pos}`);
+        if (fallback) ctx.drawImage(fallback, r.x, r.y, r.size + 0.5, r.size + 0.5);
       }
-      if (drawIso) this.drawIsolines(iso, time, t, r);
+      if (drawIso && lc) this.drawIsolines(iso, lc, t, r);
     }
     ctx.globalAlpha = 1;
     if (this.stale.size > 512) this.stale.clear();
-    this.syncParticles();
+    this.updateDomainShown(dz, time);
   }
 
-  /** A cached coarser tile of the same frame covering tile t, with its source rectangle. */
-  ancestor(layerKey, time, t) {
-    for (let up = 1; up <= 3 && t.z - up >= 0; up++) {
-      const f = 2 ** up;
-      const px = Math.floor(t.x / f);
-      const py = Math.floor(t.y / f);
-      const c = this.colorized.get(`${layerKey}|${time}|${t.z - up}/${px}/${py}`);
-      if (c) {
-        const s = TILE_SIZE / f;
-        return { canvas: c, src: [(t.x % f) * s, (t.y % f) * s, s, s] };
-      }
+  /** Report which domain supplies the value at the view centre. */
+  updateDomainShown(dz, time) {
+    const c = this.map.center;
+    const tp = worldToTilePixel(c.x, c.y, dz);
+    const lc = tp.valid ? this.layerComposite(time, tp) : null;
+    let label = "";
+    if (lc && lc.scalar.domainIndex) {
+      const idx = lc.scalar.domainIndex[tp.py * TILE_SIZE + tp.px];
+      const d = this.model().domains[idx];
+      if (d) label = d.id;
     }
-    return null;
+    if (label !== this.state.shownDomain) {
+      this.state.shownDomain = label;
+      this.domainShown.textContent = label && this.state.domainMode === "auto" ? `▸ ${label}` : "";
+      this.refreshInfo();
+    }
   }
 
   colorize(field) {
@@ -522,30 +653,32 @@ export class WeatherExplorer {
     return canvas;
   }
 
-  drawIsolines(ctx, time, t, r) {
+  isolineStride(pxScreen) {
+    return Math.max(this.cfg.isolineStride, Math.ceil(3 / pxScreen));
+  }
+
+  drawIsolines(ctx, lc, t, r) {
     const spec = this.state.layer.isolines;
-    const f = this.layerField(time, t);
-    if (!f) return;
-    const pxScreen = r.size / f.scalar.width;
-    const stride = this.isolineStride(pxScreen);
-    const key = `${this.state.layer.id}|${this.state.domain}|${time}|${t.z}/${t.x}/${t.y}|${stride}`;
+    const f = lc.scalar;
+    const stride = this.isolineStride(r.size / f.width);
+    const key = `${this.state.layer.id}|${lc.sig}|${this.state.frame}|${t.z}/${t.x}/${t.y}|${stride}|${this.state.interpolate}`;
     let segs = this.isoCache.get(key);
-    if (!segs) segs = this.isoCache.set(key, isolineSegments(f.scalar, spec.interval, spec.base ?? 0, stride));
+    if (!segs) segs = this.isoCache.set(key, isolineSegments(f, spec.interval, spec.base ?? 0, stride));
     if (!segs.length) return;
-    const k = r.size / f.scalar.width;
+    const k = r.size / f.width;
+    const dark = this.root.dataset.dtwTheme !== "light";
     ctx.save();
     ctx.beginPath();
     ctx.rect(r.x, r.y, r.size, r.size);
     ctx.clip();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = "rgba(255,255,255,0.72)";
+    ctx.strokeStyle = dark ? "rgba(255,255,255,0.72)" : "rgba(20,28,38,0.6)";
     ctx.beginPath();
     for (const s of segs) {
       ctx.moveTo(r.x + s[0] * k, r.y + s[1] * k);
       ctx.lineTo(r.x + s[2] * k, r.y + s[3] * k);
     }
     ctx.stroke();
-    // One label per level per tile, at the first segment encountered.
     ctx.font = "600 11px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -557,27 +690,18 @@ export class WeatherExplorer {
       const x = r.x + ((s[0] + s[2]) / 2) * k;
       const y = r.y + ((s[1] + s[3]) / 2) * k;
       if (x < r.x + 12 || x > r.x + r.size - 12 || y < r.y + 8 || y > r.y + r.size - 8) continue;
-      const text = formatValue(convert(s[4], option), option.factor < 0.1 ? 2 : 0);
+      const digits = option.factor < 0.1 || spec.interval < 1 ? 2 : 0;
+      const text = formatValue(convert(s[4], option), digits);
       ctx.lineWidth = 3;
-      ctx.strokeStyle = "rgba(20,28,38,0.75)";
+      ctx.strokeStyle = dark ? "rgba(20,28,38,0.75)" : "rgba(255,255,255,0.85)";
       ctx.strokeText(text, x, y);
-      ctx.fillStyle = "#fff";
+      ctx.fillStyle = dark ? "#fff" : "#14202b";
       ctx.fillText(text, x, y);
     }
     ctx.restore();
   }
 
-  /** Sampling stride in tile pixels: at least the configured value and about 3 screen pixels. */
-  isolineStride(pxScreen) {
-    return Math.max(this.cfg.isolineStride, Math.ceil(3 / pxScreen));
-  }
-
   /* ---------------- particles ---------------- */
-
-  syncParticles() {
-    const active = this.state.particles && this.state.layer?.kind === "vector";
-    if (!active) this.clearParticles(true);
-  }
 
   clearParticles(all = false) {
     const p = this.map?.layer("particles");
@@ -586,9 +710,8 @@ export class WeatherExplorer {
   }
 
   seedParticles() {
-    const rnd = mulberry32(0x5eed);
+    this.random = mulberry32(0x5eed);
     const count = Math.min(this.cfg.particleMax, Math.round((this.map.width * this.map.height) / 1400));
-    this.random = rnd;
     this.particles = Array.from({ length: count }, () => this.spawn({}));
   }
 
@@ -600,18 +723,17 @@ export class WeatherExplorer {
     return p;
   }
 
+  /** Displayed (composited, possibly interpolated) vector at a screen point. */
   sampleVector(sx, sy) {
-    const z = this.dataZoom();
+    const dz = this.dataZoom();
     const w = this.map.screenToWorld(sx, sy);
-    const tp = worldToTilePixel(w.x, w.y, z);
+    const tp = worldToTilePixel(w.x, w.y, dz);
     if (!tp.valid) return null;
-    const layer = this.state.layer;
-    const u = this.source.peek(this.query(layer.u, this.state.frame, tp));
-    const v = this.source.peek(this.query(layer.v, this.state.frame, tp));
-    if (!u || !v) return null;
-    const i = Math.floor((tp.py * u.height) / TILE_SIZE) * u.width + Math.floor((tp.px * u.width) / TILE_SIZE);
-    const uu = u.data[i];
-    const vv = v.data[i];
+    const lc = this.layerComposite(this.state.frame, tp);
+    if (!lc || !lc.u) return null;
+    const i = tp.py * TILE_SIZE + tp.px;
+    const uu = lc.u.data[i];
+    const vv = lc.v.data[i];
     return Number.isFinite(uu) && Number.isFinite(vv) ? [uu, vv] : null;
   }
 
@@ -619,7 +741,7 @@ export class WeatherExplorer {
     const step = () => {
       this.particleFrame = requestAnimationFrame(step);
       if (document.hidden || !this.state.particles || this.state.layer?.kind !== "vector" || this.map.pointers.size) return;
-      if (!this.particles) this.seedParticles();
+      if (!this.particles) { this.clearParticles(); this.seedParticles(); }
       const { ctx } = this.map.layer("particles");
       const w = this.map.width;
       const hgt = this.map.height;
@@ -629,9 +751,9 @@ export class WeatherExplorer {
       ctx.fillRect(0, 0, w, hgt);
       ctx.restore();
       ctx.lineWidth = 1.1;
-      ctx.strokeStyle = "rgba(255,255,255,0.82)";
+      ctx.strokeStyle = this.root.dataset.dtwTheme === "light" ? "rgba(25,35,48,0.7)" : "rgba(255,255,255,0.82)";
       ctx.beginPath();
-      const k = this.cfg.particleSpeed;
+      const k = this.cfg.particleSpeed * (this.state.layer.particleScale || 1);
       for (const p of this.particles) {
         const vec = p.age < p.life ? this.sampleVector(p.x, p.y) : null;
         if (!vec) { this.spawn(p); p.age = 0; continue; }
@@ -669,11 +791,11 @@ export class WeatherExplorer {
     this.renderLegend();
     this.map.changed();
     if (this.pickState) this.updatePicker();
-    if (!this.info.hidden) this.renderInfo();
+    this.refreshInfo();
   }
 
   displayUnitLabel(option = this.unitOption()) {
-    return option.label || UNIT_LABELS[canonicalUnit(this.storedUnit())] || this.storedUnit() || "";
+    return UNIT_LABELS[option.label] ?? option.label ?? "";
   }
 
   renderLegend() {
@@ -681,12 +803,17 @@ export class WeatherExplorer {
     if (!layer) return;
     const ctx = this.legendCanvas.getContext("2d");
     const img = ctx.createImageData(256, 1);
-    for (let i = 0; i < 256; i++) img.data.set(this.lut.table.subarray(i * 4 * 4, i * 4 * 4 + 4), i * 4);
+    for (let i = 0; i < 256; i++) img.data.set(this.lut.table.subarray(i * 16, i * 16 + 4), i * 4);
     ctx.putImageData(img, 0, 0);
     const option = this.unitOption();
-    this.unitButton.textContent = UNIT_LABELS[option.label] || option.label || this.storedUnit() || "";
-    this.legendTicks.replaceChildren(...legendTicks(this.palette, option, 6).map((tk) =>
-      h("span", { style: `left:${(tk.position * 100).toFixed(2)}%` }, formatValue(tk.value, 0))));
+    this.unitButton.textContent = this.displayUnitLabel(option) || "—";
+    this.unitButton.disabled = unitOptions(this.storedUnit()).length < 2;
+    const ticks = layer.categorical
+      ? this.palette.stops.map(([v]) => ({ value: v, position: (v - this.palette.min) / (this.palette.max - this.palette.min || 1) }))
+      : legendTicks(this.palette, option, 6);
+    const digits = this.palette.max - this.palette.min < 5 ? 1 : 0;
+    this.legendTicks.replaceChildren(...ticks.map((tk) =>
+      h("span", { style: `left:${(tk.position * 100).toFixed(2)}%` }, formatValue(tk.value, digits))));
     const mismatch = this.unitMismatch();
     this.legendWarn.hidden = !mismatch && !layer.note;
     this.legendWarn.textContent = mismatch || layer.note || "";
@@ -696,8 +823,8 @@ export class WeatherExplorer {
   unitMismatch() {
     const layer = this.state.layer;
     const stored = this.storedUnit();
-    if (canonicalUnit(stored) === canonicalUnit(layer.unit)) return "";
-    return `Stored unit “${stored}” differs from the palette unit “${layer.unit}”.`;
+    if (sameUnit(stored, layer.unit)) return "";
+    return `Stored unit “${stored ?? "none"}” differs from the palette unit “${layer.unit || "none"}”.`;
   }
 
   /* ---------------- picker ---------------- */
@@ -714,29 +841,46 @@ export class WeatherExplorer {
   }
 
   placePicker() {
-    if (!this.pickState) return;
+    if (!this.pickState || !this.map) return;
     const s = this.map.worldToScreen(this.pickState.world.x, this.pickState.world.y);
     this.picker.style.transform = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`;
-    // Open below the point when the card would be clipped by the map's top edge.
     const card = this.picker.firstChild;
     const needed = (card && card.offsetHeight ? card.offsetHeight : 200) + 70;
     this.picker.classList.toggle("dtw-below", s.y < needed);
+    if (card) {
+      const half = (card.offsetWidth || 200) / 2;
+      const shift = clamp(0, half + 6 - s.x, Infinity) || -clamp(0, s.x + half + 6 - this.map.width, Infinity);
+      card.style.marginLeft = `${shift}px`;
+    }
   }
 
-  async valuesAt(time, world) {
-    const z = this.dataZoom();
-    const tp = worldToTilePixel(((world.x % 1) + 1) % 1, world.y, z);
-    if (!tp.valid) return null;
+  /**
+   * Stored values at a point: the finest participating domain whose nearest
+   * stored cell is finite, read at that domain's capped zoom (no interpolation).
+   */
+  async storedAt(time, world) {
+    const dz = this.dataZoom();
+    const x = ((world.x % 1) + 1) % 1;
     const layer = this.state.layer;
-    const fields = await Promise.all(layerVariables(layer).map((v) => this.loadField(v, time, tp).catch(() => null)));
-    if (fields.some((f) => !f)) return { tp, value: NaN };
-    const idx = (f) => Math.floor((tp.py * f.height) / TILE_SIZE) * f.width + Math.floor((tp.px * f.width) / TILE_SIZE);
-    if (layer.kind === "vector") {
-      const u = fields[0].data[idx(fields[0])];
-      const v = fields[1].data[idx(fields[1])];
-      return { tp, value: Math.hypot(u, v), u, v, dir: windFromDirection(u, v) };
+    const domains = this.domainsAt(dz, time).slice().reverse();
+    for (const d of domains) {
+      const zD = Math.min(dz, d.maxZoom);
+      const tp = worldToTilePixel(x, world.y, zD);
+      if (!tp.valid) return null;
+      const r = { z: zD, x: tp.x, y: tp.y };
+      const fields = await Promise.all(layerVariables(layer).map((v) => this.loadSource(v, d, time, r).catch(() => null)));
+      if (fields.some((f) => !f)) continue;
+      const idx = (f) => Math.floor((tp.py * f.height) / TILE_SIZE) * f.width + Math.floor((tp.px * f.width) / TILE_SIZE);
+      if (layer.kind === "vector") {
+        const u = fields[0].data[idx(fields[0])];
+        const v = fields[1].data[idx(fields[1])];
+        if (Number.isFinite(u) && Number.isFinite(v)) return { tp, domain: d.id, value: Math.hypot(u, v), u, v, dir: windFromDirection(u, v) };
+      } else {
+        const value = fields[0].data[idx(fields[0])];
+        if (Number.isFinite(value)) return { tp, domain: d.id, value };
+      }
     }
-    return { tp, value: fields[0].data[idx(fields[0])] };
+    return null;
   }
 
   async updatePicker() {
@@ -744,27 +888,24 @@ export class WeatherExplorer {
     if (!ps) return;
     const token = (this.pickToken = (this.pickToken || 0) + 1);
     const time = this.state.frame;
-    const result = await this.valuesAt(time, ps.world);
+    const result = await this.storedAt(time, ps.world);
     if (token !== this.pickToken || this.pickState !== ps) return;
     const option = this.unitOption();
     const t = this.t;
-    const lat = ps.lonLat.lat.toFixed(3);
-    const lon = ps.lonLat.lon.toFixed(3);
     const children = [];
-    if (!result || !Number.isFinite(result.value)) {
+    if (!result) {
       children.push(h("div", { class: "dtw-pick-value dtw-nodata" }, t("noData")));
     } else {
-      const main = h("div", { class: "dtw-pick-value" }, formatValue(convert(result.value, option)), h("small", {}, ` ${this.displayUnitLabel(option)}`));
-      children.push(main);
+      const shown = this.state.layer.categorical ? formatValue(result.value, 0) : formatValue(convert(result.value, option));
+      children.push(h("div", { class: "dtw-pick-value" }, shown, h("small", {}, ` ${this.displayUnitLabel(option)}`)));
       if (Number.isFinite(result.dir)) {
         const arrow = h("span", { class: "dtw-arrow", style: `transform:rotate(${(result.dir + 180) % 360}deg)`, "aria-hidden": "true" }, "↑");
         children.push(h("div", { class: "dtw-pick-dir" }, arrow, ` ${t("from")} ${compass(result.dir)} ${Math.round(result.dir)}°`));
       }
     }
-    const tp = result?.tp;
-    children.push(h("div", { class: "dtw-pick-meta" }, `${lat}°, ${lon}°`),
+    children.push(h("div", { class: "dtw-pick-meta" }, `${ps.lonLat.lat.toFixed(3)}°, ${ps.lonLat.lon.toFixed(3)}°`),
       h("div", { class: "dtw-pick-meta" }, formatFrameTime(time, this.cfg.locale)),
-      tp ? h("div", { class: "dtw-pick-meta" }, `DNT1 ${tp.z}/${tp.x}/${tp.y} · px ${tp.px},${tp.py}`) : null);
+      result ? h("div", { class: "dtw-pick-meta" }, `${this.model().label} ${result.domain} · DNT1 ${result.tp.z}/${result.tp.x}/${result.tp.y} · px ${result.tp.px},${result.tp.py}`) : null);
     this.sparkCanvas = this.state.frames.length > 1 ? h("canvas", { class: "dtw-spark", width: 220, height: 56, "aria-label": t("pointForecast") }) : null;
     const close = h("button", { class: "dtw-pick-close", type: "button", "aria-label": t("close"), onclick: () => this.closePicker() }, icon("close"));
     this.picker.replaceChildren(h("div", { class: "dtw-pick-card" }, close, ...children,
@@ -776,17 +917,17 @@ export class WeatherExplorer {
 
   async drawSeries(ps, token) {
     const frames = this.state.frames.slice(0, this.cfg.seriesMax);
-    if (!ps.series || ps.seriesLayer !== this.state.layer.id || ps.seriesDomain !== this.state.domain) {
+    const sig = `${this.state.layer.id}|${this.state.domainMode}`;
+    if (!ps.series || ps.seriesSig !== sig) {
       ps.series = new Array(frames.length).fill(NaN);
-      ps.seriesLayer = this.state.layer.id;
-      ps.seriesDomain = this.state.domain;
+      ps.seriesSig = sig;
       ps.seriesLoaded = false;
     }
     this.paintSeries(ps, frames);
     if (ps.seriesLoaded) return;
     for (let i = 0; i < frames.length; i++) {
       if (Number.isFinite(ps.series[i])) continue;
-      const r = await this.valuesAt(frames[i], ps.world);
+      const r = await this.storedAt(frames[i], ps.world);
       if (this.pickState !== ps) return;
       ps.series[i] = r ? r.value : NaN;
       if (token === this.pickToken) this.paintSeries(ps, frames);
@@ -810,7 +951,8 @@ export class WeatherExplorer {
     const span = hi - lo || 1;
     const x = (i) => 4 + ((W - 8) * i) / Math.max(1, frames.length - 1);
     const y = (v) => H - 14 - ((H - 22) * (v - lo)) / span;
-    ctx.strokeStyle = "rgba(255,255,255,0.9)";
+    const fg = getComputedStyle(this.root).getPropertyValue("--dtw-fg").trim() || "#fff";
+    ctx.strokeStyle = fg;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     let pen = false;
@@ -822,13 +964,15 @@ export class WeatherExplorer {
     ctx.stroke();
     const cur = frames.indexOf(this.state.frame);
     if (cur >= 0) {
-      ctx.fillStyle = "#ffd166";
+      ctx.fillStyle = getComputedStyle(this.root).getPropertyValue("--dtw-accent").trim() || "#ffd166";
       ctx.fillRect(x(cur) - 0.75, 2, 1.5, H - 14);
     }
-    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.fillStyle = fg;
+    ctx.globalAlpha = 0.75;
     ctx.font = "10px system-ui, sans-serif";
     ctx.textBaseline = "bottom";
     ctx.fillText(`${formatValue(lo)}–${formatValue(hi)} ${this.displayUnitLabel(option)}`, 4, H);
+    ctx.globalAlpha = 1;
   }
 
   /* ---------------- provenance panel ---------------- */
@@ -838,25 +982,38 @@ export class WeatherExplorer {
     if (open) this.renderInfo();
   }
 
+  refreshInfo() {
+    if (!this.info.hidden) this.renderInfo();
+  }
+
   renderInfo() {
     const t = this.t;
     const layer = this.state.layer;
-    if (!layer) return;
+    if (!layer || !this.palette) return;
     const prov = this.source.provenance || {};
     const option = this.unitOption();
-    const vars = layerVariables(layer).join(", ");
+    const model = this.model();
+    const dz = this.dataZoom();
+    const active = this.domainsAt(dz);
+    const interp = this.state.interpolate && !layer.categorical;
     const dl = (pairs) => h("dl", {}, ...pairs.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v ?? "—")]));
     const portrayal = [
-      ["Palette", `${layer.palette.length} stops, ${this.palette.min}…${this.palette.max} ${layer.unit}; linear RGBA interpolation sampled into a 1024-entry table; nodata transparent; opacity ${this.cfg.opacity}`],
-      ["Display interpolation", this.state.smooth ? "browser bilinear smoothing of coloured cells (display only)" : "none (cells drawn as stored)"],
-      ["Display unit", option.factor === 1 && option.offset === 0 ? `${this.displayUnitLabel(option)} (as stored)` : `${this.displayUnitLabel(option)} = stored × ${option.factor}${option.offset ? ` + ${option.offset}` : ""}`],
+      ["Palette", `${layer.palette.length} stops, ${this.palette.min}…${this.palette.max} ${layer.unit || ""}; ${layer.categorical ? "stepped (categorical)" : "linear RGBA interpolation sampled into a 1024-entry table"}; nodata transparent; opacity ${this.cfg.opacity}`],
+      ["Domain mosaic", model.domains.length > 1
+        ? `${this.state.domainMode === "auto" ? "automatic" : `fixed to ${this.state.domainMode}`}: ${active.map((d) => `${d.id} (native z${d.maxZoom}, requested z${Math.min(dz, d.maxZoom)})`).join(", ")}; finite values of finer domains replace coarser ones without blending; a finer domain is added once the coarser one is enlarged beyond its native zoom`
+        : `${active.map((d) => `${d.id} (native z${d.maxZoom}, requested z${Math.min(dz, d.maxZoom)})`).join(", ")}`],
+      ["Interpolation", interp
+        ? "bilinear interpolation of stored values where a domain is enlarged beyond its native zoom; nearest stored cell wherever a neighbour is missing; tile edges clamped (no cross-tile neighbours)"
+        : layer.categorical ? "none: categorical values are never interpolated" : "none: stored cells are enlarged unchanged (nearest neighbour)"],
+      ["Display unit", option.factor === 1 && option.offset === 0 ? `${this.displayUnitLabel(option) || "none"} (as stored)` : `${this.displayUnitLabel(option)} = stored × ${option.factor}${option.offset ? ` + ${option.offset}` : ""}`],
+      ["Point values", "the nearest stored cell of the finest domain covering the point; never interpolated"],
     ];
+    if (Array.isArray(layer.validRange)) portrayal.unshift(["Valid range", `values outside [${layer.validRange[0]}, ${layer.validRange[1]}] ${layer.unit || ""} are treated as missing (declared by the layer catalogue)`]);
     if (layer.kind === "vector") {
-      portrayal.unshift(["Derived quantity", `speed = √(${layer.u}² + ${layer.v}²) per co-registered cell; direction = atan2(−u, −v) (meteorological, from)`]);
-      portrayal.push(["Particles", this.state.particles ? `visual cue only: screen displacement ${this.cfg.particleSpeed} px per (m s⁻¹) per frame from the nearest stored cell; not trajectories` : "off"]);
+      portrayal.unshift(["Derived quantity", `speed = √(${layer.u}² + ${layer.v}²) per displayed cell; direction = atan2(−u, −v) (meteorological, from)`]);
+      portrayal.push(["Particles", this.state.particles ? `visual cue only: screen displacement ${(this.cfg.particleSpeed * (layer.particleScale || 1)).toFixed(2)} px per (m s⁻¹) per frame from the displayed vector; not trajectories` : "off"]);
     }
-    if (Array.isArray(layer.validRange)) portrayal.unshift(["Valid range", `values outside [${layer.validRange[0]}, ${layer.validRange[1]}] ${layer.unit} are treated as missing (declared by the layer catalogue)`]);
-    if (layer.isolines) portrayal.push(["Isolines", this.state.isolines ? `marching squares on every ${this.cfg.isolineStride}th tile pixel or coarser (about 3 screen px), interval ${layer.isolines.interval} ${layer.unit}, linear interpolation along cell edges, cells containing nodata skipped` : "off"]);
+    if (layer.isolines) portrayal.push(["Isolines", this.state.isolines ? `marching squares on the displayed field, every ${this.cfg.isolineStride}th view pixel or coarser, interval ${layer.isolines.interval} ${layer.unit || ""}; cells containing nodata skipped` : "off"]);
     this.info.replaceChildren(...[
       h("button", { class: "dtw-info-close", type: "button", "aria-label": t("close"), onclick: () => this.toggleInfo(false) }, icon("close")),
       h("h3", {}, layer.quantity || layer.label),
@@ -864,14 +1021,15 @@ export class WeatherExplorer {
       dl([
         ["Server", this.cfg.serverUrl || location.origin],
         ["Endpoint", ENDPOINT],
-        ["Product / domain", `${layer.product} / ${this.state.domain}`],
+        ["Model", `${model.label} (${layer.product}); domains ${model.domains.map((d) => d.id).join(", ")}`],
+        ["Shown at centre", this.state.shownDomain || "—"],
         ["Frame", this.state.frame],
-        ["Variables", vars],
-        [t("storedUnit"), String(this.storedUnit() ?? "—")],
+        ["Variables", layerVariables(layer).join(", ")],
+        [t("storedUnit"), String(this.storedUnit() || "none declared")],
         ["Media type", "application/vnd.datatiles.dnt1 (numeric)"],
       ]),
       h("h4", {}, t("serverDerivation")),
-      dl([["Algorithm", prov.algorithm], ["Source CRS", prov.sourceCrs], ["Output grid", prov.outputCrs], ["Data zoom", String(this.dataZoom())]]),
+      dl([["Algorithm", prov.algorithm], ["Source CRS", prov.sourceCrs], ["Output grid", prov.outputCrs], ["View data zoom", String(dz)]]),
       h("h4", {}, t("clientPortrayal")),
       dl(portrayal),
       layer.note ? h("p", { class: "dtw-note" }, layer.note) : null,
@@ -884,6 +1042,8 @@ export class WeatherExplorer {
   destroy() {
     this.state.playing = false;
     cancelAnimationFrame(this.particleFrame);
+    this.resizeObserver.disconnect();
+    this.theme.dispose();
     this.map.destroy();
   }
 }
@@ -900,7 +1060,6 @@ function switchControl(label, onchange) {
   };
 }
 
-/** Current UTC instant as a `YYYYMMDDZhhmm` frame stamp. */
 function nowStamp(now = new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return `${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}Z${p(now.getUTCHours())}${p(now.getUTCMinutes())}`;
@@ -915,41 +1074,62 @@ function saveUnits(units) {
 }
 
 export function normaliseConfig(c = {}) {
-  const num = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v !== null ? Number(v) : d);
+  const num = (v, d) => (v !== "" && v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : d);
   const center = Array.isArray(c.center) && c.center.length === 2 ? c.center.map(Number) : [40.8, 14.25];
+  const a = c.appearance || {};
+  const controls = {};
+  for (const k of CONTROLS) controls[k] = a.controls?.[k] !== false;
   return {
     serverUrl: String(c.serverUrl ?? "").replace(/\/+$/, ""),
     title: c.title || "DataTiles Weather",
     layers: Array.isArray(c.layers) ? c.layers : [],
+    models: Array.isArray(c.models) ? c.models : [],
     initialLayer: c.initialLayer || null,
     initialTime: c.initialTime || null,
-    domain: c.domain || null,
+    domain: c.domain || "auto",
     center,
     zoom: num(c.zoom, 5),
     minZoom: num(c.minZoom, 2),
-    maxZoom: num(c.maxZoom, 11),
+    maxZoom: num(c.maxZoom, 13),
     minDataZoom: num(c.minDataZoom, 0),
     maxDataZoom: num(c.maxDataZoom, 7),
+    maxViewDataZoom: num(c.maxViewDataZoom, 12),
     opacity: clamp(num(c.opacity, 0.85), 0.1, 1),
     particles: c.particles !== false,
     particleMax: num(c.particleMax, 4000),
     particleSpeed: num(c.particleSpeed, 0.25),
-    smooth: c.smooth !== false,
+    interpolate: c.interpolate !== false && c.smooth !== false,
     cooperative: c.cooperative !== false,
     playbackMs: num(c.playbackMs, 900),
     maxDays: clamp(num(c.maxDays, 7), 1, 31),
     isolineStride: clamp(Math.round(num(c.isolineStride, 4)), 1, 32),
     seriesMax: num(c.seriesMax, 72),
-    cacheTiles: num(c.cacheTiles, 160),
+    cacheTiles: num(c.cacheTiles, 192),
     basemap: { enabled: Boolean(c.basemap?.enabled && c.basemap?.url), url: c.basemap?.url || "", attribution: c.basemap?.attribution || "", maxZoom: num(c.basemap?.maxZoom, 19) },
+    appearance: {
+      theme: ["auto", "system", "light", "dark"].includes(a.theme) ? a.theme : "auto",
+      accent: a.accent || null, accentText: a.accentText || null, font: a.font || null,
+      radius: a.radius === undefined || a.radius === null || a.radius === "" ? null : num(a.radius, null),
+      panelOpacity: a.panelOpacity === undefined || a.panelOpacity === null || a.panelOpacity === "" ? null : num(a.panelOpacity, null),
+      scale: a.scale === undefined || a.scale === null || a.scale === "" ? null : num(a.scale, null),
+      basemapBlend: a.basemapBlend !== false,
+      darkSelectors: Array.isArray(a.darkSelectors) && a.darkSelectors.length ? a.darkSelectors : undefined,
+      lightSelectors: Array.isArray(a.lightSelectors) && a.lightSelectors.length ? a.lightSelectors : undefined,
+      controls,
+    },
     attribution: c.attribution || "",
     locale: c.locale || (typeof document !== "undefined" ? document.documentElement.lang : "") || "en",
     i18n: c.i18n || {},
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Mounting and the page-level API.                                   */
+/* ------------------------------------------------------------------ */
+
+const instances = [];
+
 export function mountAll(scope = document) {
-  const instances = [];
   for (const root of scope.querySelectorAll(".dtw-root[data-dtw-config]")) {
     if (root.dataset.dtwMounted) continue;
     root.dataset.dtwMounted = "1";
@@ -963,6 +1143,15 @@ export function mountAll(scope = document) {
 }
 
 if (typeof document !== "undefined") {
+  // Portals with their own day/night switch may call DataTilesWeather.setTheme("dark")
+  // or dispatch document.dispatchEvent(new CustomEvent("datatiles-weather:theme", {detail: "dark"})).
+  const api = {
+    instances,
+    mount: mountAll,
+    setTheme(mode) { for (const i of instances) i.setTheme(mode); },
+  };
+  globalThis.DataTilesWeather = api;
+  document.addEventListener("datatiles-weather:theme", (e) => api.setTheme(e.detail));
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => mountAll());
   else mountAll();
 }

@@ -37,6 +37,99 @@ function default_settings(): array {
 		'basemap_max_zoom'    => 19,
 		'attribution'         => '',
 		'catalogue_json'      => '',
+		'interpolate'         => true,
+		'theme'               => 'auto',
+		'accent'              => '',
+		'accent_text'         => '',
+		'radius'              => '',
+		'font'                => '',
+		'panel_opacity'       => '',
+		'ui_scale'            => '',
+		'aspect'              => '',
+		'basemap_blend'       => true,
+		'hidden_controls'     => array(),
+		'dark_selectors'      => '',
+		'light_selectors'     => '',
+	);
+}
+
+/** Theme modes understood by the browser module. */
+const THEMES = array( 'auto', 'system', 'light', 'dark' );
+
+/** Interface controls an administrator may hide. */
+const CONTROLS = array( 'title', 'layers', 'model', 'legend', 'timeline', 'zoom', 'info' );
+
+/**
+ * A CSS colour #rrggbb, or '' when invalid.
+ *
+ * @param mixed $value Input.
+ */
+function clean_color( $value ): string {
+	$value = trim( (string) $value );
+	return preg_match( '/^#[0-9a-fA-F]{6}$/', $value ) ? strtolower( $value ) : '';
+}
+
+/**
+ * A CSS font-family list restricted to names, quotes, commas, spaces and hyphens.
+ *
+ * @param mixed $value Input.
+ */
+function clean_font( $value ): string {
+	$value = trim( (string) $value );
+	return preg_match( '/^[A-Za-z0-9 ,"\'_-]{1,200}$/', $value ) ? $value : '';
+}
+
+/**
+ * An aspect ratio "W/H" with positive integers, or ''.
+ *
+ * @param mixed $value Input.
+ */
+function clean_aspect( $value ): string {
+	$value = str_replace( ' ', '', (string) $value );
+	return preg_match( '/^([1-9]\d{0,2})[\/:]([1-9]\d{0,2})$/', $value, $m ) ? $m[1] . '/' . $m[2] : '';
+}
+
+/**
+ * Portal theme selectors, one per line; markup and CSS block characters removed.
+ *
+ * @param mixed $value Input.
+ */
+function clean_selectors( $value ): string {
+	$lines = preg_split( '/\R/', (string) $value );
+	$out   = array();
+	foreach ( $lines as $line ) {
+		$line = trim( $line );
+		if ( '' !== $line && strlen( $line ) <= 200 && ! preg_match( '/[<>{};@\\\\]/', $line ) ) {
+			$out[] = $line;
+		}
+	}
+	return implode( "\n", array_slice( array_unique( $out ), 0, 32 ) );
+}
+
+/**
+ * Browser appearance configuration from settings.
+ *
+ * @param array<string,mixed> $s Settings.
+ * @return array<string,mixed>
+ */
+function appearance_config( array $s ): array {
+	$lines    = static fn( string $v ): array => '' === $v ? array() : explode( "\n", $v );
+	$controls = array();
+	foreach ( CONTROLS as $control ) {
+		$controls[ $control ] = ! in_array( $control, (array) $s['hidden_controls'], true );
+	}
+	return array(
+		'theme'          => $s['theme'],
+		'accent'         => '' !== $s['accent'] ? $s['accent'] : null,
+		'accentText'     => '' !== $s['accent_text'] ? $s['accent_text'] : null,
+		'radius'         => '' === $s['radius'] ? null : (float) $s['radius'],
+		'font'           => '' !== $s['font'] ? $s['font'] : null,
+		'panelOpacity'   => '' === $s['panel_opacity'] ? null : (float) $s['panel_opacity'],
+		'scale'          => '' === $s['ui_scale'] ? null : (float) $s['ui_scale'],
+		'basemapBlend'   => (bool) $s['basemap_blend'],
+		'darkSelectors'  => $lines( $s['dark_selectors'] ),
+		'lightSelectors' => $lines( $s['light_selectors'] ),
+		'controls'       => $controls,
 	);
 }
 
@@ -123,6 +216,22 @@ function sanitize_settings( $input ): array {
 		}
 	}
 	$out['catalogue_json'] = $catalogue;
+
+	$out['interpolate']   = ! empty( $input['interpolate'] );
+	$out['basemap_blend'] = ! empty( $input['basemap_blend'] );
+	$out['theme']         = in_array( $input['theme'] ?? '', THEMES, true ) ? $input['theme'] : 'auto';
+	$out['accent']        = clean_color( $input['accent'] ?? '' );
+	$out['accent_text']   = clean_color( $input['accent_text'] ?? '' );
+	$out['font']          = clean_font( $input['font'] ?? '' );
+	$out['aspect']        = clean_aspect( $input['aspect'] ?? '' );
+	$optional             = static fn( $v, float $min, float $max ) => ( '' === trim( (string) $v ) || ! is_numeric( $v ) ) ? '' : bounded_float( $v, $min, $max, $min );
+	$out['radius']        = $optional( $input['radius'] ?? '', 0, 24 );
+	$out['panel_opacity'] = $optional( $input['panel_opacity'] ?? '', 0.3, 1 );
+	$out['ui_scale']      = $optional( $input['ui_scale'] ?? '', 0.8, 1.4 );
+	$hidden               = is_array( $input['hidden_controls'] ?? null ) ? array_map( 'strval', $input['hidden_controls'] ) : array();
+	$out['hidden_controls'] = array_values( array_intersect( CONTROLS, $hidden ) );
+	$out['dark_selectors']  = clean_selectors( $input['dark_selectors'] ?? '' );
+	$out['light_selectors'] = clean_selectors( $input['light_selectors'] ?? '' );
 	return $out;
 }
 
@@ -183,7 +292,11 @@ function render_settings_page(): void {
 				<tr>
 					<th scope="row"><label for="dtw-domain"><?php esc_html_e( 'Default model domain', 'datatiles-weather' ); ?></label></th>
 					<td><input id="dtw-domain" class="small-text" type="text" name="<?php echo esc_attr( $name( 'default_domain' ) ); ?>" value="<?php echo esc_attr( $s['default_domain'] ); ?>" placeholder="d01">
-					<p class="description"><?php esc_html_e( 'Leave empty to use the first domain declared by the server.', 'datatiles-weather' ); ?></p></td>
+					<p class="description"><?php esc_html_e( 'Leave empty for automatic nesting: the coarsest domain everywhere, replaced by each finer domain where it has data once the map is zoomed beyond the coarser domain\'s native resolution. A domain id (for example d01) fixes the map to that domain.', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( 'Interpolation when zooming', 'datatiles-weather' ); ?></th>
+					<td><label><input type="checkbox" name="<?php echo esc_attr( $name( 'interpolate' ) ); ?>" value="1" <?php checked( $s['interpolate'] ); ?>> <?php esc_html_e( 'Bilinearly interpolate stored values where a domain is enlarged beyond its native resolution (visitors can switch it off; categorical layers are never interpolated; point values always show the stored cell).', 'datatiles-weather' ); ?></label></td>
 				</tr>
 				<tr>
 					<th scope="row"><label for="dtw-days"><?php esc_html_e( 'Timeline days', 'datatiles-weather' ); ?></label></th>
@@ -191,9 +304,9 @@ function render_settings_page(): void {
 					<p class="description"><?php esc_html_e( 'Archive days listed on the timeline, starting today (UTC) when the archive reaches today, otherwise ending at the most recent archived day.', 'datatiles-weather' ); ?></p></td>
 				</tr>
 				<tr>
-					<th scope="row"><label for="dtw-dz"><?php esc_html_e( 'Maximum data zoom', 'datatiles-weather' ); ?></label></th>
+					<th scope="row"><label for="dtw-dz"><?php esc_html_e( 'Default native zoom', 'datatiles-weather' ); ?></label></th>
 					<td><input id="dtw-dz" class="small-text" type="number" min="0" max="12" name="<?php echo esc_attr( $name( 'max_data_zoom' ) ); ?>" value="<?php echo esc_attr( (string) $s['max_data_zoom'] ); ?>">
-					<p class="description"><?php esc_html_e( 'Deepest WebMercatorQuad level requested; deeper map zooms enlarge these numeric tiles. Choose a level near the model\'s native resolution.', 'datatiles-weather' ); ?></p></td>
+					<p class="description"><?php esc_html_e( 'Native WebMercatorQuad level assumed for a server domain that the layer catalogue does not declare. Domains are never requested deeper than their native level; deeper map zooms enlarge (and optionally interpolate) their numeric tiles.', 'datatiles-weather' ); ?></p></td>
 				</tr>
 				<tr>
 					<th scope="row"><label for="dtw-attr"><?php esc_html_e( 'Data attribution and licence', 'datatiles-weather' ); ?></label></th>
@@ -210,7 +323,7 @@ function render_settings_page(): void {
 				<tr>
 					<th scope="row"><label for="dtw-layer"><?php esc_html_e( 'Default layer', 'datatiles-weather' ); ?></label></th>
 					<td><select id="dtw-layer" name="<?php echo esc_attr( $name( 'default_layer' ) ); ?>">
-						<?php foreach ( catalogue() as $layer ) : ?>
+						<?php foreach ( catalogue_layers() as $layer ) : ?>
 							<option value="<?php echo esc_attr( $layer['id'] ); ?>" <?php selected( $s['default_layer'], $layer['id'] ); ?>><?php echo esc_html( $layer['label'] ); ?></option>
 						<?php endforeach; ?>
 					</select></td>
@@ -234,6 +347,66 @@ function render_settings_page(): void {
 				<tr>
 					<th scope="row"><?php esc_html_e( 'Wind particles', 'datatiles-weather' ); ?></th>
 					<td><label><input type="checkbox" name="<?php echo esc_attr( $name( 'particles' ) ); ?>" value="1" <?php checked( $s['particles'] ); ?>> <?php esc_html_e( 'Animate particles on vector layers by default (disabled automatically for visitors who prefer reduced motion).', 'datatiles-weather' ); ?></label></td>
+				</tr>
+			</table>
+
+			<h2><?php esc_html_e( 'Appearance', 'datatiles-weather' ); ?></h2>
+			<p><?php esc_html_e( 'Empty fields keep the built-in style. Themes can also override the CSS custom properties --dtw-accent, --dtw-accent-fg, --dtw-radius, --dtw-font, --dtw-panel-alpha and --dtw-scale on .dtw.', 'datatiles-weather' ); ?></p>
+			<table class="form-table" role="presentation">
+				<tr>
+					<th scope="row"><label for="dtw-theme"><?php esc_html_e( 'Day/night theme', 'datatiles-weather' ); ?></label></th>
+					<td><select id="dtw-theme" name="<?php echo esc_attr( $name( 'theme' ) ); ?>">
+						<option value="auto" <?php selected( $s['theme'], 'auto' ); ?>><?php esc_html_e( 'Follow the portal (selectors, page background, then system)', 'datatiles-weather' ); ?></option>
+						<option value="system" <?php selected( $s['theme'], 'system' ); ?>><?php esc_html_e( 'Follow the visitor\'s system setting', 'datatiles-weather' ); ?></option>
+						<option value="light" <?php selected( $s['theme'], 'light' ); ?>><?php esc_html_e( 'Always light (day)', 'datatiles-weather' ); ?></option>
+						<option value="dark" <?php selected( $s['theme'], 'dark' ); ?>><?php esc_html_e( 'Always dark (night)', 'datatiles-weather' ); ?></option>
+					</select>
+					<p class="description"><?php esc_html_e( 'Portal scripts can also call DataTilesWeather.setTheme("dark") or dispatch the document event datatiles-weather:theme with detail "light", "dark" or "auto".', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-dark-sel"><?php esc_html_e( 'Portal night selectors', 'datatiles-weather' ); ?></label></th>
+					<td><textarea id="dtw-dark-sel" class="large-text code" rows="3" name="<?php echo esc_attr( $name( 'dark_selectors' ) ); ?>" placeholder="body.is-dark-theme"><?php echo esc_textarea( $s['dark_selectors'] ); ?></textarea>
+					<p class="description"><?php esc_html_e( 'One CSS selector per line, matched against html, body or an ancestor of the map, that marks the portal\'s night preset. Empty uses common conventions (html.dark, [data-theme="dark"], body.is-dark-theme, …).', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-light-sel"><?php esc_html_e( 'Portal day selectors', 'datatiles-weather' ); ?></label></th>
+					<td><textarea id="dtw-light-sel" class="large-text code" rows="2" name="<?php echo esc_attr( $name( 'light_selectors' ) ); ?>"><?php echo esc_textarea( $s['light_selectors'] ); ?></textarea></td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( 'Colours', 'datatiles-weather' ); ?></th>
+					<td>
+						<label><?php esc_html_e( 'Accent', 'datatiles-weather' ); ?> <input type="text" class="small-text code" placeholder="#ffd166" name="<?php echo esc_attr( $name( 'accent' ) ); ?>" value="<?php echo esc_attr( $s['accent'] ); ?>"></label>
+						<label><?php esc_html_e( 'Text on accent', 'datatiles-weather' ); ?> <input type="text" class="small-text code" placeholder="#1b1b1b" name="<?php echo esc_attr( $name( 'accent_text' ) ); ?>" value="<?php echo esc_attr( $s['accent_text'] ); ?>"></label>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( 'Panels', 'datatiles-weather' ); ?></th>
+					<td>
+						<label><?php esc_html_e( 'Corner radius (px)', 'datatiles-weather' ); ?> <input type="number" class="small-text" min="0" max="24" name="<?php echo esc_attr( $name( 'radius' ) ); ?>" value="<?php echo esc_attr( (string) $s['radius'] ); ?>"></label>
+						<label><?php esc_html_e( 'Opacity', 'datatiles-weather' ); ?> <input type="number" class="small-text" step="0.05" min="0.3" max="1" name="<?php echo esc_attr( $name( 'panel_opacity' ) ); ?>" value="<?php echo esc_attr( (string) $s['panel_opacity'] ); ?>"></label>
+						<label><?php esc_html_e( 'Interface scale', 'datatiles-weather' ); ?> <input type="number" class="small-text" step="0.05" min="0.8" max="1.4" name="<?php echo esc_attr( $name( 'ui_scale' ) ); ?>" value="<?php echo esc_attr( (string) $s['ui_scale'] ); ?>"></label>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-font"><?php esc_html_e( 'Font family', 'datatiles-weather' ); ?></label></th>
+					<td><input id="dtw-font" class="regular-text code" type="text" placeholder="inherit" name="<?php echo esc_attr( $name( 'font' ) ); ?>" value="<?php echo esc_attr( $s['font'] ); ?>">
+					<p class="description"><?php esc_html_e( 'For example inherit to use the theme\'s font.', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-aspect"><?php esc_html_e( 'Aspect ratio', 'datatiles-weather' ); ?></label></th>
+					<td><input id="dtw-aspect" class="small-text code" type="text" placeholder="16/9" name="<?php echo esc_attr( $name( 'aspect' ) ); ?>" value="<?php echo esc_attr( $s['aspect'] ); ?>">
+					<p class="description"><?php esc_html_e( 'When set, the map height follows its width (for example 16/9) instead of the fixed height.', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( 'Hidden controls', 'datatiles-weather' ); ?></th>
+					<td><?php foreach ( CONTROLS as $control ) : ?>
+						<label style="margin-right:12px"><input type="checkbox" name="<?php echo esc_attr( $name( 'hidden_controls' ) ); ?>[]" value="<?php echo esc_attr( $control ); ?>" <?php checked( in_array( $control, (array) $s['hidden_controls'], true ) ); ?>> <?php echo esc_html( $control ); ?></label>
+					<?php endforeach; ?>
+					<p class="description"><?php esc_html_e( 'The non-navigation notice and attributions are always shown.', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( 'Basemap blending', 'datatiles-weather' ); ?></th>
+					<td><label><input type="checkbox" name="<?php echo esc_attr( $name( 'basemap_blend' ) ); ?>" value="1" <?php checked( $s['basemap_blend'] ); ?>> <?php esc_html_e( 'Multiply a greyscale basemap over the field (otherwise a translucent overlay).', 'datatiles-weather' ); ?></label></td>
 				</tr>
 			</table>
 

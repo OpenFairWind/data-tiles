@@ -64,7 +64,7 @@ function register_assets(): void {
 					'value' => $layer['id'],
 					'label' => $layer['label'],
 				),
-				catalogue()
+				catalogue_layers()
 			),
 			'configured' => '' !== get_settings()['server_url'],
 			'settingsUrl' => admin_url( 'options-general.php?page=datatiles-weather' ),

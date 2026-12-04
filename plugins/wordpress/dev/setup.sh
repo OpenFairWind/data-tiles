@@ -47,7 +47,7 @@ wp plugin activate datatiles-weather
 
 if [[ -n ${DATATILES_SERVER_URL:-} ]]; then
   wp option update datatiles_weather_settings --format=json \
-    "$(printf '{"server_url":"%s","attribution":"Model data: Meteo@UniParthenope","default_domain":"d01"}' "$DATATILES_SERVER_URL")"
+    "$(printf '{"server_url":"%s","attribution":"Model data: Meteo@UniParthenope"}' "$DATATILES_SERVER_URL")"
 else
   echo "DATATILES_SERVER_URL is empty: set it in $(pwd)/$ENV_FILE or under Settings -> DataTiles Weather"
 fi

@@ -12,9 +12,9 @@ Interactive weather maps rendered in the visitor's browser from DataTiles DNT1 n
 
 == Description ==
 
-DataTiles Weather Explorer adds a "DataTiles Weather Map" block and a `[datatiles_weather]` shortcode. Each map offers a layer menu (wind, temperature, pressure, humidity, clouds, rain, waves), animated wind particles, pressure isolines, a forecast timeline with playback, a model-domain selector, switchable display units, a point inspector with a point-forecast series, and an "About this layer" provenance panel.
+DataTiles Weather Explorer adds a "DataTiles Weather Map" block and a `[datatiles_weather]` shortcode. Each map offers a layer menu grouped by model (WRF wind, temperature, pressure, humidity, clouds and rain; WaveWatch III waves; ROMS currents, sea temperature, salinity and sea level; WaComM and aiq3 water quality), animated wind and current particles, isolines, a forecast timeline with playback, automatic switching to finer nested model domains when zooming, optional interpolation when zooming, configurable appearance with light/dark presets that follow the hosting site, switchable display units, a point inspector with a point-forecast series, and an "About this layer" provenance panel.
 
-All portrayal is performed in the browser. The plugin requests only numeric `application/vnd.datatiles.dnt1` tiles from a DataTiles Online Delivery server's direct NetCDF endpoint (`/api/netcdf/{product}/{domain}/{time}/tiles/{z}/{x}/{y}?variable=…`) and never requests image tiles from it. Colour palettes, the wind-speed magnitude, isolines, unit conversions, display smoothing and particle animation are client-side derivations declared in the provenance panel.
+All portrayal is performed in the browser. The plugin requests only numeric `application/vnd.datatiles.dnt1` tiles from a DataTiles Online Delivery server's direct NetCDF endpoint (`/api/netcdf/{product}/{domain}/{time}/tiles/{z}/{x}/{y}?variable=…`) and never requests image tiles from it. Colour palettes, the wind-speed magnitude, isolines, unit conversions, the domain mosaic, interpolation and particle animation are client-side derivations declared in the provenance panel.
 
 The output is uncertified numerical model data. It MUST NOT be used for navigation or as a substitute for official forecasts or charts.
 
@@ -37,7 +37,11 @@ Both receive the visitor's IP address, user agent and requested map area. The pl
 
 = Why does the map show "no configured layer"? =
 
-The bundled catalogue expects products `wrf5` (`U10M`, `V10M`, `T2C`, `SLP`, `RH2`, `CLDFRA_TOTAL`, `DELTA_RAIN`) and `ww33` (`hs`). Layers whose product or variables the server does not declare are hidden. Supply your own catalogue JSON in the settings for other products.
+The bundled catalogue expects products `wrf5` (`U10M`, `V10M`, `T2C`, `SLP`, `RH2`, `CLDFRA_TOTAL`, `DELTA_RAIN`), `ww33` (`hs`, `period`), `rms3` (`uSurface`, `vSurface`, `tempSurface`, `saltSurface`, `zeta`), `wcm3` (`sfconc`) and `aiq3` (`sfconc`, `class_predict`). Layers whose product or variables the server does not declare are hidden. Supply your own catalogue JSON in the settings for other products.
+
+= How does the map follow my theme's night mode? =
+
+With the default "Follow the portal" mode it matches common dark-mode classes and data attributes on html or body (configurable under Appearance), then the page background colour, then the visitor's system setting. Scripts can call `DataTilesWeather.setTheme("dark")`.
 
 = Does the plugin cache or proxy data? =
 

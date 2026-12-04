@@ -13,27 +13,39 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 const TOKEN_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/';
 const COLOR_PATTERN = '/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/';
-const ICONS         = array( 'wind', 'thermometer', 'gauge', 'droplet', 'cloud', 'rain', 'wave', 'layers' );
+const ICONS         = array( 'wind', 'thermometer', 'gauge', 'droplet', 'cloud', 'rain', 'wave', 'current', 'particles', 'layers' );
 
 /**
  * The bundled default catalogue.
  *
- * @return array<int,array<string,mixed>>
+ * @return array{models:array<int,array<string,mixed>>,layers:array<int,array<string,mixed>>}
  */
 function default_catalogue(): array {
-	static $layers = null;
-	if ( null === $layers ) {
+	static $doc = null;
+	if ( null === $doc ) {
 		$raw    = file_get_contents( PLUGIN_DIR . '/assets/catalogue.json' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local bundled file.
 		$parsed = validate_catalogue( false === $raw ? '' : $raw );
-		$layers = is_array( $parsed ) ? $parsed : array();
+		$doc    = is_array( $parsed ) ? $parsed : array(
+			'models' => array(),
+			'layers' => array(),
+		);
 	}
-	return $layers;
+	return $doc;
+}
+
+/**
+ * Layers of the effective catalogue.
+ *
+ * @return array<int,array<string,mixed>>
+ */
+function catalogue_layers(): array {
+	return catalogue()['layers'];
 }
 
 /**
  * The effective catalogue: an administrator override when valid, else the default.
  *
- * @return array<int,array<string,mixed>>
+ * @return array{models:array<int,array<string,mixed>>,layers:array<int,array<string,mixed>>}
  */
 function catalogue(): array {
 	$override = get_settings()['catalogue_json'];
@@ -47,18 +59,24 @@ function catalogue(): array {
 }
 
 /**
- * Validate a catalogue document and return its normalised layers.
+ * Validate a catalogue document and return its normalised models and layers.
  *
  * Every accepted member is type-checked; unknown members are dropped so that
- * no unvalidated value reaches the browser configuration.
+ * no unvalidated value reaches the browser configuration. "models" is optional:
+ * a product without a model entry uses the domains declared by the server and
+ * the site's default native zoom.
  *
  * @param string $json Catalogue JSON text.
- * @return array<int,array<string,mixed>>|string Layers, or an error message.
+ * @return array{models:array<int,array<string,mixed>>,layers:array<int,array<string,mixed>>}|string Catalogue, or an error message.
  */
 function validate_catalogue( string $json ) {
 	$doc = json_decode( $json, true );
 	if ( ! is_array( $doc ) || ! isset( $doc['layers'] ) || ! is_array( $doc['layers'] ) || ! array_is_list( $doc['layers'] ) ) {
 		return 'The catalogue must be a JSON object with a "layers" array.';
+	}
+	$models = validate_models( $doc['models'] ?? array() );
+	if ( is_string( $models ) ) {
+		return $models;
 	}
 	$out = array();
 	$ids = array();
@@ -124,6 +142,17 @@ function validate_catalogue( string $json ) {
 			}
 			$clean['validRange'] = array( 0 + $range[0], 0 + $range[1] );
 		}
+		if ( isset( $layer['particleScale'] ) ) {
+			if ( ! is_numeric( $layer['particleScale'] ) || (float) $layer['particleScale'] <= 0 || (float) $layer['particleScale'] > 1000 ) {
+				return "$where: \"particleScale\" must be a number in (0, 1000].";
+			}
+			$clean['particleScale'] = 0 + $layer['particleScale'];
+		}
+		foreach ( array( 'categorical', 'sparse' ) as $flag ) {
+			if ( ! empty( $layer[ $flag ] ) ) {
+				$clean[ $flag ] = true;
+			}
+		}
 		if ( isset( $layer['note'] ) && is_string( $layer['note'] ) && '' !== trim( $layer['note'] ) ) {
 			$clean['note'] = clean_text( $layer['note'] );
 		}
@@ -131,6 +160,60 @@ function validate_catalogue( string $json ) {
 	}
 	if ( ! $out ) {
 		return 'The catalogue declares no layers.';
+	}
+	return array(
+		'models' => $models,
+		'layers' => $out,
+	);
+}
+
+/**
+ * Validate the optional model list: domains ordered from coarsest to finest,
+ * each with the data zoom at which it reaches its native grid resolution.
+ *
+ * @param mixed $models Decoded "models" member.
+ * @return array<int,array<string,mixed>>|string Models, or an error message.
+ */
+function validate_models( $models ) {
+	if ( ! is_array( $models ) || ! array_is_list( $models ) || count( $models ) > 64 ) {
+		return '"models" must be an array of at most 64 models.';
+	}
+	$out = array();
+	$ids = array();
+	foreach ( $models as $i => $model ) {
+		$where = 'model ' . ( (int) $i + 1 );
+		if ( ! is_array( $model ) || ! is_string( $model['id'] ?? null ) || ! preg_match( TOKEN_PATTERN, $model['id'] ) ) {
+			return "$where: \"id\" must be a product token.";
+		}
+		if ( isset( $ids[ $model['id'] ] ) ) {
+			return "$where: duplicate id \"{$model['id']}\".";
+		}
+		$ids[ $model['id'] ] = true;
+		$domains             = $model['domains'] ?? null;
+		if ( ! is_array( $domains ) || ! array_is_list( $domains ) || count( $domains ) < 1 || count( $domains ) > 16 ) {
+			return "$where: \"domains\" must list between 1 and 16 domains, coarsest first.";
+		}
+		$clean_domains = array();
+		$seen          = array();
+		foreach ( $domains as $domain ) {
+			if ( ! is_array( $domain ) || ! is_string( $domain['id'] ?? null ) || ! preg_match( TOKEN_PATTERN, $domain['id'] ) || isset( $seen[ $domain['id'] ] ) ) {
+				return "$where: each domain needs a unique token \"id\".";
+			}
+			$zoom = $domain['maxZoom'] ?? null;
+			if ( ! is_int( $zoom ) || $zoom < 0 || $zoom > 20 ) {
+				return "$where: domain \"{$domain['id']}\" needs an integer \"maxZoom\" between 0 and 20.";
+			}
+			$seen[ $domain['id'] ] = true;
+			$clean_domains[]       = array(
+				'id'      => $domain['id'],
+				'maxZoom' => $zoom,
+			);
+		}
+		$out[] = array(
+			'id'      => $model['id'],
+			'label'   => clean_text( $model['label'] ?? $model['id'] ),
+			'domains' => $clean_domains,
+		);
 	}
 	return $out;
 }

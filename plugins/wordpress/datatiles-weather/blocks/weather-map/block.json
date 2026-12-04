@@ -7,23 +7,77 @@
   "category": "embed",
   "icon": "cloud",
   "description": "Interactive weather map rendered in the browser from DataTiles DNT1 numeric tiles. Not for navigation.",
-  "keywords": ["weather", "wind", "forecast", "map", "datatiles"],
+  "keywords": [
+    "weather",
+    "wind",
+    "forecast",
+    "map",
+    "datatiles"
+  ],
   "textdomain": "datatiles-weather",
   "attributes": {
-    "layer": { "type": "string", "default": "" },
-    "lat": { "type": "string", "default": "" },
-    "lon": { "type": "string", "default": "" },
-    "zoom": { "type": "string", "default": "" },
-    "height": { "type": "string", "default": "" },
-    "domain": { "type": "string", "default": "" },
-    "time": { "type": "string", "default": "" },
-    "particles": { "type": "string", "default": "" },
-    "title": { "type": "string", "default": "" }
+    "layer": {
+      "type": "string",
+      "default": ""
+    },
+    "lat": {
+      "type": "string",
+      "default": ""
+    },
+    "lon": {
+      "type": "string",
+      "default": ""
+    },
+    "zoom": {
+      "type": "string",
+      "default": ""
+    },
+    "height": {
+      "type": "string",
+      "default": ""
+    },
+    "domain": {
+      "type": "string",
+      "default": ""
+    },
+    "time": {
+      "type": "string",
+      "default": ""
+    },
+    "particles": {
+      "type": "string",
+      "default": ""
+    },
+    "title": {
+      "type": "string",
+      "default": ""
+    },
+    "interpolate": {
+      "type": "string",
+      "default": ""
+    },
+    "theme": {
+      "type": "string",
+      "default": ""
+    },
+    "accent": {
+      "type": "string",
+      "default": ""
+    },
+    "aspect": {
+      "type": "string",
+      "default": ""
+    }
   },
   "supports": {
     "html": false,
-    "align": ["wide", "full"],
-    "spacing": { "margin": true }
+    "align": [
+      "wide",
+      "full"
+    ],
+    "spacing": {
+      "margin": true
+    }
   },
   "editorScript": "datatiles-weather-editor",
   "style": "datatiles-weather"

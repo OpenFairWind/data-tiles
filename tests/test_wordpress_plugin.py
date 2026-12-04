@@ -101,7 +101,7 @@ def test_browser_core_and_dnt1_decoding_with_node(tmp_path):
                                          nodata=-3.4028234663852886e38, unit="HPa"))
     expect = {"unit": "HPa", "shape": [2, 3], "values": [1.5, -2.25, None, 1013.25, 0.0, 7.0]}
     env = {**os.environ, "DTW_DNT1_FIXTURE": str(tile), "DTW_DNT1_EXPECT": json.dumps(expect)}
-    result = subprocess.run([NODE, "--test", str(WP / "tests/weather-core.test.mjs")],
+    result = subprocess.run([NODE, "--test", str(WP / "tests/weather-core.test.mjs"), str(WP / "tests/weather-mosaic.test.mjs")],
                             capture_output=True, text=True, env=env, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "# SKIP" not in result.stdout
@@ -156,7 +156,9 @@ def test_unconfigured_server_renders_nothing_for_visitors(tmp_path):
 @pytest.mark.skipif(PHP is None, reason="PHP is not installed")
 def test_catalogue_validation_rejects_unsafe_input(tmp_path):
     report = run_harness(tmp_path, {}, "catalogue")
-    assert report["default_ids"] == ["wind", "temperature", "pressure", "humidity", "clouds", "rain", "waves"]
+    assert report["default_ids"][:7] == ["wind", "temperature", "pressure", "humidity", "clouds", "rain", "waves"]
+    assert [m["id"] for m in report["default_models"]] == ["wrf5", "ww33", "rms3", "wcm3", "aiq3"]
+    assert [d["id"] for d in report["default_models"][0]["domains"]] == ["d01", "d02", "d03"]
     assert all(isinstance(message, str) for message in report["errors"].values())
     accepted = report["accepted"][0]
     assert "extra" not in accepted and accepted["icon"] == "layers"
@@ -164,3 +166,34 @@ def test_catalogue_validation_rejects_unsafe_input(tmp_path):
     assert accepted["palette"][1] == [1, "#ffffff"]
     assert accepted["validRange"] == [0, 100]
     assert "validRange" in report["errors"]["bad_range"]
+    assert "maxZoom" in report["errors"]["bad_model"]
+    assert "particleScale" in report["errors"]["bad_scale"]
+    assert accepted["categorical"] is True and "sparse" not in accepted and accepted["particleScale"] == 2
+    assert report["accepted_models"] == [{"id": "p", "label": "M", "domains": [{"id": "d01", "maxZoom": 4}, {"id": "d02", "maxZoom": 6}]}]
+
+
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_appearance_theme_and_interpolation_configuration(tmp_path):
+    settings = {"server_url": "https://dt.example", "accent": "#112233", "hidden_controls": ["zoom"], "interpolate": True}
+    report = run_harness(tmp_path, settings, "appearance")
+    cfg = report["config"]
+    look = cfg["appearance"]
+    assert look["theme"] == "dark" and look["accent"] == "#0a84ff", "instance attributes override site appearance"
+    assert look["controls"]["zoom"] is False and look["controls"]["legend"] is True
+    assert cfg["interpolate"] is False and cfg["domain"] == "auto"
+    assert [m["id"] for m in cfg["models"]] == ["wrf5", "ww33", "rms3", "wcm3", "aiq3"]
+    page = html.unescape(report["html"])
+    assert 'data-dtw-aspect="16/9"' in page and "--dtw-aspect:16/9" in page
+    assert 'data-dtw-theme="dark"' in page
+
+
+def test_catalogue_models_match_server_demo_domains():
+    catalogue = json.loads((PLUGIN / "assets/catalogue.json").read_text(encoding="utf-8"))
+    models = {m["id"]: m for m in catalogue["models"]}
+    for layer in catalogue["layers"]:
+        assert layer["product"] in models, layer["id"]
+        if layer.get("categorical"):
+            assert len(layer["palette"]) >= 2
+    for model in models.values():
+        zooms = [d["maxZoom"] for d in model["domains"]]
+        assert zooms == sorted(zooms), model["id"]

@@ -18,10 +18,32 @@
 					el( TextControl, { label: __( 'Latitude', 'datatiles-weather' ), type: 'number', value: a.lat, onChange: set( 'lat' ) } ),
 					el( TextControl, { label: __( 'Longitude', 'datatiles-weather' ), type: 'number', value: a.lon, onChange: set( 'lon' ) } ),
 					el( TextControl, { label: __( 'Zoom (2–11)', 'datatiles-weather' ), type: 'number', value: a.zoom, onChange: set( 'zoom' ) } ),
-					el( TextControl, { label: __( 'Height in pixels', 'datatiles-weather' ), type: 'number', value: a.height, onChange: set( 'height' ) } )
+					el( TextControl, { label: __( 'Height in pixels', 'datatiles-weather' ), type: 'number', value: a.height, onChange: set( 'height' ) } ),
+					el( TextControl, { label: __( 'Aspect ratio (e.g. 16/9; overrides the height)', 'datatiles-weather' ), value: a.aspect, onChange: set( 'aspect' ) } )
+				),
+				el( PanelBody, { title: __( 'Appearance', 'datatiles-weather' ), initialOpen: false },
+					el( SelectControl, {
+						label: __( 'Day/night theme', 'datatiles-weather' ), value: a.theme, onChange: set( 'theme' ),
+						options: [
+							{ value: '', label: __( 'Site default', 'datatiles-weather' ) },
+							{ value: 'auto', label: __( 'Follow the portal', 'datatiles-weather' ) },
+							{ value: 'system', label: __( 'Follow the visitor\'s system', 'datatiles-weather' ) },
+							{ value: 'light', label: __( 'Light', 'datatiles-weather' ) },
+							{ value: 'dark', label: __( 'Dark', 'datatiles-weather' ) },
+						],
+					} ),
+					el( TextControl, { label: __( 'Accent colour (#rrggbb)', 'datatiles-weather' ), value: a.accent, onChange: set( 'accent' ) } )
 				),
 				el( PanelBody, { title: __( 'Data', 'datatiles-weather' ), initialOpen: false },
-					el( TextControl, { label: __( 'Model domain (e.g. d01)', 'datatiles-weather' ), value: a.domain, onChange: set( 'domain' ) } ),
+					el( TextControl, { label: __( 'Model domain (empty or auto: automatic nesting; e.g. d01 to fix)', 'datatiles-weather' ), value: a.domain, onChange: set( 'domain' ) } ),
+					el( SelectControl, {
+						label: __( 'Interpolation when zooming', 'datatiles-weather' ), value: a.interpolate, onChange: set( 'interpolate' ),
+						options: [
+							{ value: '', label: __( 'Site default', 'datatiles-weather' ) },
+							{ value: 'true', label: __( 'On (bilinear)', 'datatiles-weather' ) },
+							{ value: 'false', label: __( 'Off (stored cells)', 'datatiles-weather' ) },
+						],
+					} ),
 					el( TextControl, { label: __( 'Initial frame (YYYYMMDDZhhmm)', 'datatiles-weather' ), value: a.time, onChange: set( 'time' ) } ),
 					el( SelectControl, {
 						label: __( 'Wind particles', 'datatiles-weather' ), value: a.particles, onChange: set( 'particles' ),

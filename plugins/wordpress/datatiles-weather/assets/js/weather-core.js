@@ -155,7 +155,7 @@ export function parseColor(s) {
  * Compile palette stops `[[value, "#rrggbb[aa]"], ...]` into a function that
  * maps a physical value to RGBA with linear interpolation and edge clamping.
  */
-export function compilePalette(stops) {
+export function compilePalette(stops, options = {}) {
   if (!Array.isArray(stops) || stops.length === 0) throw new Error("palette requires at least one stop");
   const sorted = stops
     .map(([v, c]) => [Number(v), parseColor(c)])
@@ -165,10 +165,17 @@ export function compilePalette(stops) {
   const values = sorted.map((s) => s[0]);
   const colors = sorted.map((s) => s[1]);
   const last = sorted.length - 1;
+  const step = Boolean(options.step);
   const fn = (value) => {
     if (!Number.isFinite(value)) return null;
     if (value <= values[0]) return colors[0];
     if (value >= values[last]) return colors[last];
+    if (step) {
+      // Categorical: the colour of the greatest stop not above the value.
+      let k = 0;
+      while (k < last && values[k + 1] <= value) k++;
+      return colors[k];
+    }
     let lo = 0;
     let hi = last;
     while (hi - lo > 1) {
@@ -245,6 +252,8 @@ export function canonicalUnit(unit) {
   const key = u.toLowerCase().replace(/\s+/g, " ");
   const aliases = {
     "m s-1": "m s-1", "m/s": "m s-1", "m s^-1": "m s-1", "ms-1": "m s-1",
+    "meter second-1": "m s-1", "meters second-1": "m s-1", "metre second-1": "m s-1", "m.s-1": "m s-1",
+    meter: "m", meters: "m", metre: "m", metres: "m",
     c: "degC", degc: "degC", "°c": "degC", celsius: "degC", "deg_c": "degC",
     hpa: "hPa", mb: "hPa", mbar: "hPa",
     m: "m", "%": "%", mm: "mm", degree: "degree", degrees: "degree",
@@ -403,6 +412,26 @@ export function timelineDays(latestDay, now = new Date(), maxDays = 7) {
   const days = [];
   for (let t = start.getTime(); t <= latest.getTime() && days.length < n; t += 86400000) days.push(dayStamp(new Date(t)));
   return days;
+}
+
+/**
+ * Resolve the models used by catalogue layers against server discovery.
+ * Domains keep the catalogue order (coarse to fine) and are limited to those the
+ * server archives; server domains missing from the catalogue are appended with
+ * `defaultMaxZoom`. Returns a Map productId -> {id, label, domains}.
+ */
+export function resolveModels(catalogueModels, products, defaultMaxZoom = 7) {
+  const declared = new Map((catalogueModels || []).map((m) => [m.id, m]));
+  const out = new Map();
+  for (const product of products || []) {
+    const server = domainsFor(product);
+    if (!server.length) continue;
+    const model = declared.get(product.id);
+    const listed = (model?.domains || []).filter((d) => server.includes(d.id)).map((d) => ({ id: d.id, maxZoom: Number(d.maxZoom) }));
+    for (const id of server) if (!listed.some((d) => d.id === id)) listed.push({ id, maxZoom: defaultMaxZoom });
+    out.set(product.id, { id: product.id, label: model?.label || product.id, domains: listed });
+  }
+  return out;
 }
 
 /** Choose the frame nearest to a target instant (used when switching layers). */
