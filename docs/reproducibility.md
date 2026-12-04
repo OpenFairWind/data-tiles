@@ -40,15 +40,17 @@ The following procedure keeps downloads, the isolated environment, generated con
 From the repository root:
 
 ```bash
-mkdir -p data
-cp demo/from-gaeta-to-maratea/config.json data/config.json
-cp demo/from-gaeta-to-maratea/runtime-lock.json data/runtime-lock.json
+mkdir -p data/gaeta-to-maratea
+cp demo/from-gaeta-to-maratea/config.json data/gaeta-to-maratea/config.json
+cp demo/from-gaeta-to-maratea/runtime-lock.json data/gaeta-to-maratea/runtime-lock.json
 python3.12 -m venv data/.venv
 data/.venv/bin/python -m pip install --upgrade pip
 data/.venv/bin/python -m pip install -e '.[demo,test]'
 ```
 
-The copied configuration remains checksum-identical to the tracked configuration. Keeping the runtime lock beside it is required because the pipeline resolves `runtime-lock.json` relative to `--config`.
+The copied configuration remains checksum-identical to the tracked configuration. Keeping the runtime lock beside it is required because the pipeline resolves `runtime-lock.json` relative to `--config`. The workspace MUST be exactly two directory levels below the repository root, as shown: the tracked configuration names the bundled ports snapshot as `ports_resource: ../../resources/ports.json`, which is resolved relative to the configuration directory. Copying the configuration directly into `data/` would resolve outside the repository; the build then stops with an explicit missing-resource error instead of omitting the ports slice.
+
+The accepted `source-lock.json` also records the configuration digest. A raw-source snapshot acquired under a different configuration (for example, one predating the `ports_resource` member) is rejected with `configuration differs from source lock`; such a snapshot can only be rebuilt with the configuration under which it was acquired, and the result is then a build of that earlier configuration, not of the tracked one.
 
 ### 2. Enforce or explicitly delimit the runtime claim
 
@@ -57,7 +59,7 @@ Inspect the active runtime before acquisition:
 ```bash
 data/.venv/bin/python -c \
   'from datatiles.demo import runtime_versions; print(runtime_versions())'
-diff -u demo/from-gaeta-to-maratea/runtime-lock.json data/runtime-lock.json
+diff -u demo/from-gaeta-to-maratea/runtime-lock.json data/gaeta-to-maratea/runtime-lock.json
 ```
 
 For an exact reconstruction claim, the active versions MUST equal the retained lock. Stop when they differ; do not edit the tracked lock merely to make the gate pass.
@@ -66,7 +68,7 @@ For a host-specific demonstration build only, replace the copied lock—never th
 
 ```bash
 data/.venv/bin/python -c \
-  "from pathlib import Path; from datatiles.demo import runtime_versions,write_json; write_json(Path('data/runtime-lock.json'),runtime_versions())"
+  "from pathlib import Path; from datatiles.demo import runtime_versions,write_json; write_json(Path('data/gaeta-to-maratea/runtime-lock.json'),runtime_versions())"
 ```
 
 Such a run can verify internal checksums and byte identity across repeated builds on that host, but it is not the retained reference-runtime reconstruction. Its manifest and documentation MUST identify the actual runtime.
@@ -75,8 +77,8 @@ Such a run can verify internal checksums and byte identity across repeated build
 
 ```bash
 data/.venv/bin/python -m datatiles.demo acquire \
-  --config data/config.json \
-  --work data/work
+  --config data/gaeta-to-maratea/config.json \
+  --work data/gaeta-to-maratea/work
 ```
 
 If the Python installation lacks a usable CA bundle, install `certifi` in the acquisition environment and set `SSL_CERT_FILE` to the path printed by `python -m certifi`; TLS verification MUST NOT be disabled.
@@ -84,9 +86,9 @@ If the Python installation lacks a usable CA bundle, install `certifi` in the ac
 Before building, inspect:
 
 ```bash
-find data/work/raw -type f -maxdepth 1 -print
-data/.venv/bin/python -m json.tool data/work/source-lock.json
-data/.venv/bin/python -m json.tool data/work/acquisition-report.json
+find data/gaeta-to-maratea/work/raw -type f -maxdepth 1 -print
+data/.venv/bin/python -m json.tool data/gaeta-to-maratea/work/source-lock.json
+data/.venv/bin/python -m json.tool data/gaeta-to-maratea/work/acquisition-report.json
 ```
 
 Confirm response types, catalogue identifiers, releases, licences, request URLs, sizes, and SHA-256 values. Archive the accepted `source-lock.json`. Live-service responses remain mutable even when their URLs do not change.
@@ -98,8 +100,8 @@ Set `MEDCHART_DATA` to the chart-builder `data/` directory. The import validates
 ```bash
 MEDCHART_DATA=/path/to/mediterranean-chart-builder/data
 data/.venv/bin/python -m datatiles.demo import-medchart \
-  --config data/config.json \
-  --work data/work \
+  --config data/gaeta-to-maratea/config.json \
+  --work data/gaeta-to-maratea/work \
   --source-root "$MEDCHART_DATA"
 ```
 
@@ -111,11 +113,11 @@ The chart-builder also supplies checksum-locked JammeGaia22 multiresolution UTM 
 
 ```bash
 data/.venv/bin/python -m datatiles.demo build \
-  --config data/config.json \
-  --work data/work
+  --config data/gaeta-to-maratea/config.json \
+  --work data/gaeta-to-maratea/work
 data/.venv/bin/python -m datatiles.demo verify \
-  --config data/config.json \
-  --work data/work
+  --config data/gaeta-to-maratea/config.json \
+  --work data/gaeta-to-maratea/work
 ```
 
 Review `artifact-manifest.json`, `bathymetry-preview.png`, and `seafloor-class-preview.png`. The previews are deterministic QA portrayals, not stored scientific variables. The primary products are `gaeta-to-maratea.datatiles` and `gaeta-to-maratea-evidence.zip`.
@@ -124,17 +126,17 @@ Review `artifact-manifest.json`, `bathymetry-preview.png`, and `seafloor-class-p
 
 ```bash
 shasum -a 256 \
-  data/work/gaeta-to-maratea.datatiles \
-  data/work/gaeta-to-maratea-evidence.zip \
-  > data/first-build.sha256
+  data/gaeta-to-maratea/work/gaeta-to-maratea.datatiles \
+  data/gaeta-to-maratea/work/gaeta-to-maratea-evidence.zip \
+  > data/gaeta-to-maratea/first-build.sha256
 
 data/.venv/bin/python -m datatiles.demo build \
-  --config data/config.json \
-  --work data/work
+  --config data/gaeta-to-maratea/config.json \
+  --work data/gaeta-to-maratea/work
 data/.venv/bin/python -m datatiles.demo verify \
-  --config data/config.json \
-  --work data/work
-shasum -a 256 -c data/first-build.sha256
+  --config data/gaeta-to-maratea/config.json \
+  --work data/gaeta-to-maratea/work
+shasum -a 256 -c data/gaeta-to-maratea/first-build.sha256
 ```
 
 Both checks MUST report `OK`. A mismatch is pipeline drift and invalidates byte-identity claims until explained.
@@ -143,7 +145,7 @@ Both checks MUST report `OK`. A mismatch is pipeline drift and invalidates byte-
 
 ```bash
 data/.venv/bin/datatiles-serve \
-  data/work/gaeta-to-maratea.datatiles \
+  data/gaeta-to-maratea/work/gaeta-to-maratea.datatiles \
   --host 127.0.0.1 --port 8080
 ```
 

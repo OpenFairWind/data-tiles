@@ -1,6 +1,7 @@
 from __future__ import annotations
 import argparse, json, logging
 from pathlib import Path
+from ._cli_logging import configure_cli_logging
 from .drm import DRMError, decrypt_package, generate_recipient_keypair, issue_license, load_issuer_public_key, protect_file, read_package_header, verify_license
 
 LOGGER = logging.getLogger(__name__)
@@ -9,6 +10,7 @@ LOGGER = logging.getLogger(__name__)
 def _dump(v): LOGGER.info(json.dumps(v, indent=2, sort_keys=True, ensure_ascii=False))
 
 def main(argv=None):
+    configure_cli_logging()
     p=argparse.ArgumentParser(prog="datatiles-drm",description="Optional commercial protected-distribution tooling for DataTiles")
     s=p.add_subparsers(dest="command",required=True)
     k=s.add_parser("generate-recipient-key",help="generate an X25519 customer/device keypair"); k.add_argument("--private-key",required=True); k.add_argument("--public-key",required=True); k.add_argument("--overwrite",action="store_true")
@@ -32,5 +34,4 @@ def main(argv=None):
         LOGGER.error("datatiles-drm: %s", e); return 2
     return 2
 if __name__=="__main__":
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
     raise SystemExit(main())

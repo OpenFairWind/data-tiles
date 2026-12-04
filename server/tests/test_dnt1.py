@@ -26,3 +26,16 @@ def test_decode_rejects_oversized_and_unknown_headers():
     with pytest.raises(HTTPException) as exc:
         decode_dnt1(b"DNT1"+struct.pack(">I",len(hb))+hb+b"\0\0\0\0")
     assert exc.value.status_code == 422
+
+
+def test_render_rejects_stacked_slices_instead_of_failing():
+    header={"dtype":"float32","shape":[2,1,2],"byteorder":"little","compression":"none"}
+    hb=json.dumps(header,separators=(",",":")).encode()
+    decoded=decode_dnt1(b"DNT1"+struct.pack(">I",len(hb))+hb+struct.pack("<4f",0,1,2,3))
+    with pytest.raises(HTTPException) as exc:
+        render_scalar(decoded,{"palette":[[0,"#000000"],[3,"#ffffff"]]},"png")
+    assert exc.value.status_code == 422
+    header["shape"]=[1,2,2]
+    hb=json.dumps(header,separators=(",",":")).encode()
+    single=decode_dnt1(b"DNT1"+struct.pack(">I",len(hb))+hb+struct.pack("<4f",0,1,2,3))
+    assert render_scalar(single,{"palette":[[0,"#000000"],[3,"#ffffff"]]},"png").startswith(b"\x89PNG")

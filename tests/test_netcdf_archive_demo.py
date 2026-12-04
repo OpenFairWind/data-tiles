@@ -26,6 +26,7 @@ def test_acquisition_reuses_only_checksum_matched_source(tmp_path, monkeypatch):
     lock = tmp_path / "sources.lock.json"
     lock.write_text(json.dumps({"sources": [{
         "archive_path": "product/d01/archive/2026/09/07/product_d01_20260907Z1200.nc",
+        "bytes": len(payload),
         "sha256": checksum,
         "url": "https://invalid.example/product_d01_20260907Z1200.nc",
     }]}), encoding="utf-8")
@@ -43,5 +44,17 @@ def test_real_source_lock_and_demo_configuration_are_coherent():
     assert source["archive_path"].startswith("wrf5/d01/archive/2026/09/07/")
     assert source["url"].startswith("https://data.meteo.uniparthenope.it/files/wrf5/d01/archive/")
     assert len(source["sha256"]) == 64
+    assert isinstance(source["bytes"], int) and source["bytes"] > 0
     assert len(lock["verification"]["tile_sha256"]) == 64
     assert {"T2C", "RH2", "U10M", "V10M"} <= set(products["wrf5"]["variables"])
+
+
+def test_acquisition_requires_locked_byte_count(tmp_path):
+    module = load_acquisition_module()
+    payload = b"locked NetCDF fixture bytes"
+    path = tmp_path / "frame.nc"
+    path.write_bytes(payload)
+    record = {"bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+    assert module.matches(path, record)
+    assert not module.matches(path, {**record, "bytes": len(payload) + 1})
+    assert not module.matches(tmp_path / "missing.nc", record)

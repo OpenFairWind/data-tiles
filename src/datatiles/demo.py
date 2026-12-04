@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__
+from ._cli_logging import configure_cli_logging
 from .numeric import encode_numeric_tile
 from .store import DataTiles
 
@@ -323,6 +324,9 @@ def load_demo_ports(config_path: Path, config: dict[str, Any]) -> tuple[Path | N
     reference=config.get("ports_resource")
     if not reference:return None,[]
     path=(config_path.parent/reference).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"ports_resource {reference!r} resolves to missing file {path}; it is resolved relative to "
+                                f"the configuration directory {config_path.parent.resolve()}")
     value=json.loads(path.read_text(encoding="utf-8"))
     if value.get("type")!="FeatureCollection":raise ValueError("ports resource is not a GeoJSON FeatureCollection")
     west,south,east,north=config["bbox_wgs84"]; result=[]
@@ -719,6 +723,7 @@ def clean(config_path: Path, work: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_cli_logging()
     parser=argparse.ArgumentParser(prog="datatiles-demo")
     sub=parser.add_subparsers(dest="command",required=True)
     for command in ("acquire","import-medchart","build","verify","all","clean"):
@@ -738,5 +743,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__=="__main__":
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
     raise SystemExit(main())

@@ -60,7 +60,7 @@ The response is an `application/vnd.datatiles.dnt1` numeric array, never an imag
 
 Opening `/` in a browser returns the interactive direct-NetCDF preview. Clients requesting JSON continue to receive the machine-readable service landing resource. The preview MUST normally be opened through the running HTTP service. When the HTML asset is opened directly with `file://`, it targets `http://127.0.0.1:8080` explicitly and reports an actionable launch instruction if that loopback service is absent.
 
-Scientific responses have a content SHA-256 ETag and a 300-second public cache lifetime. Portrayals have an identity ETag: immutable `dataset_release` values receive `public, max-age=31536000, immutable`, while `mutable`, `latest`, or null receive `public, max-age=60`. Matching `If-None-Match` requests return `304`.
+Stored scientific responses have a content SHA-256 ETag and a 300-second public cache lifetime; direct NetCDF derivations have a content SHA-256 ETag and a 60-second lifetime because the archive frame is read on demand. Portrayals have an identity ETag: immutable `dataset_release` values receive `public, max-age=31536000, immutable`, while `mutable`, `latest`, or null receive `public, max-age=60`. `If-None-Match` is evaluated with RFC 9110 weak comparison: a comma-separated validator list, a `W/` weak validator, or `*` that matches the current ETag returns `304`.
 
 ## Layer configuration
 
@@ -91,7 +91,7 @@ The reference server is designed for demanding interactive-map workloads. Produc
 1. multiple worker processes provide true CPU parallelism across cores;
 2. the rendering pool allows each worker to overlap SQLite reads, decompression, image encoding, cache I/O, and vectorized portrayal work;
 3. NumPy performs DNT1 decoding and palette interpolation without a Python per-pixel loop;
-4. an in-process per-key lock coalesces simultaneous misses for the same tile;
+4. a fixed pool of 1,024 striped in-process locks, selected from the SHA-256 cache key, coalesces simultaneous misses for the same tile without retaining one lock per distinct key;
 5. cache writes are atomic, so multiple workers can safely share a persistent cache directory;
 6. a bounded in-flight semaphore applies back-pressure rather than allowing unbounded render jobs to exhaust memory;
 7. immutable rendered tiles carry long-lived `ETag` and `Cache-Control` headers and are suitable for CDN/reverse-proxy caching.
@@ -224,7 +224,7 @@ The emitted metrics are `datatiles_requests`, `datatiles_renders`, `datatiles_ca
 
 ## Current portrayal scope and failure behavior
 
-The scientific endpoint can return any correctly declared stored content profile. Server portrayal currently requires DNT1 with a two-dimensional shape, a supported signed/unsigned 8/16/32/64-bit integer or 32/64-bit float dtype, explicit little/big byte order, `none` or `zlib` compression, and no more than 16,777,216 elements. Header JSON is bounded to 1 MiB and unknown header fields are rejected. The renderer applies scale and offset, makes nodata and non-finite cells transparent, linearly interpolates `#RRGGBB` or `#RRGGBBAA` palette stops, and writes PNG or lossless WebP.
+The scientific endpoint can return any correctly declared stored content profile. Server portrayal currently requires DNT1 with a single two-dimensional slice (any leading dimensions MUST have length 1; stacked slices are rejected with `422` rather than implicitly selected), a supported signed/unsigned 8/16/32/64-bit integer or 32/64-bit float dtype, explicit little/big byte order, `none` or `zlib` compression, and no more than 16,777,216 elements. Header JSON is bounded to 1 MiB and unknown header fields are rejected. The renderer applies scale and offset, makes nodata and non-finite cells transparent, linearly interpolates `#RRGGBB` or `#RRGGBBAA` palette stops, and writes PNG or lossless WebP.
 
 It does not currently portray vectors, reproject or resample arrays, classify values, combine variables, or derive nearest dimension selections. Unsupported payloads return `415`; malformed inputs or portrayals return `422`; absent resources return `404`; disallowed formats return `406`; excess array size returns `413`; saturated render admission returns `503` with `Retry-After: 1`. New scientific derivations must declare their input variables, algorithms, parameters, CRS, and provenance before implementation.
 

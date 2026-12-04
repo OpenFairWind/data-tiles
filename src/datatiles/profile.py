@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .numeric import NumericTile, decode_numeric_tile
+from ._cli_logging import configure_cli_logging
 from .store import DataTiles, DataTilesError
 
 LOGGER = logging.getLogger(__name__)
@@ -146,6 +147,7 @@ def parse_point(text: str) -> tuple[float,float]:
 
 
 def main(argv: list[str]|None=None) -> int:
+    configure_cli_logging()
     parser=argparse.ArgumentParser(prog="datatiles-profile")
     parser.add_argument("file",type=Path); parser.add_argument("start"); parser.add_argument("end")
     parser.add_argument("--samples",type=int,default=256); parser.add_argument("--zoom",type=int)
@@ -162,5 +164,4 @@ def main(argv: list[str]|None=None) -> int:
 
 
 if __name__=="__main__":
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
     raise SystemExit(main())
