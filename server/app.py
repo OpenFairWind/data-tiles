@@ -20,8 +20,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from PIL import Image
 from datatiles.store import DataTiles, DataTilesError
-from .netcdf import (OUTPUT_CRS, RESAMPLING, SOURCE_CRS, NetCDFTileError, archive_frames,
-                     archive_path, load_products, netcdf_tile)
+from .netcdf import (OUTPUT_CRS, RESAMPLING, SOURCE_CRS, NetCDFTileError, archive_day_frames,
+                     archive_domains, archive_path, latest_archive_date, load_products, netcdf_tile)
 
 DATA_DIR = Path(os.environ.get("DATATILES_DATA_DIR", "/data"))
 LAYERS_FILE = Path(os.environ.get("DATATILES_LAYERS", "/config/layers.json"))
@@ -35,7 +35,7 @@ MAX_INFLIGHT_RENDERS = max(RENDER_THREADS, int(os.environ.get("DATATILES_MAX_INF
 MAX_ELEMENTS = 16_777_216
 MAX_HEADER_BYTES = 1_048_576
 
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
 CACHE_LOCK_STRIPES = 1024
 
 render_executor = ThreadPoolExecutor(max_workers=RENDER_THREADS, thread_name_prefix="datatiles-render")
@@ -211,10 +211,27 @@ def datasets():
 
 @app.get("/api/netcdf")
 def netcdf_products():
+    """List configured products, variables, and archive domains without enumerating frames."""
     products = load_netcdf_products()
     return {"products": [{"id": name, "variables": list(variables),
-                           "frames": archive_frames(NETCDF_ROOT, name)}
+                           "domains": archive_domains(NETCDF_ROOT, name)}
                           for name, variables in products.items()]}
+
+
+@app.get("/api/netcdf/{product}/{domain}/frames")
+def netcdf_frames(product: str, domain: str, date: str | None = None):
+    """List the frames of one archive day; without ``date``, the latest populated day."""
+    try:
+        products = load_netcdf_products()
+        if product not in products:
+            raise HTTPException(404, f"NetCDF product {product!r} is not configured")
+        if domain not in archive_domains(NETCDF_ROOT, product):
+            raise HTTPException(404, f"NetCDF domain {domain!r} has no archive")
+        day = date if date is not None else latest_archive_date(NETCDF_ROOT, product, domain)
+        frames = archive_day_frames(NETCDF_ROOT, product, domain, day) if day else []
+    except NetCDFTileError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"product": product, "domain": domain, "date": day, "frames": frames}
 
 
 @app.get("/api/netcdf/{product}/{domain}/{stamp}/tiles/{z}/{x}/{y}")

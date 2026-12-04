@@ -26,12 +26,13 @@ DATATILES_CACHE_DIR="$PWD/data/netcdf-archive-cache" \
 python -m uvicorn server.app:app --host 127.0.0.1 --port 8080
 ```
 
-Open `http://127.0.0.1:8080/`—not the HTML file directly—to discover the real `wrf5/d01/20260907Z1200` frame and render `T2C`, `RH2`, `U10M`, `V10M`, `SLP`, or `CLDFRA_TOTAL`. If `server/netcdf-preview.html` is opened through `file://`, it attempts the same loopback API and displays an explicit server-start instruction when the application is unavailable.
+Open `http://127.0.0.1:8080/`—not the HTML file directly—to discover the `wrf5` product and `d01` domain, list the most recent archived day, and select the real `wrf5/d01/20260907Z1200` frame and render `T2C`, `RH2`, `U10M`, `V10M`, `SLP`, or `CLDFRA_TOTAL`. If `server/netcdf-preview.html` is opened through `file://`, it attempts the same loopback API and displays an explicit server-start instruction when the application is unavailable.
 
 Machine-readable verification:
 
 ```bash
 curl http://127.0.0.1:8080/api/netcdf
+curl 'http://127.0.0.1:8080/api/netcdf/wrf5/d01/frames?date=20260907'
 curl -D data/netcdf-archive-demo/tile.headers \
   -o data/netcdf-archive-demo/T2C.dnt1 \
   'http://127.0.0.1:8080/api/netcdf/wrf5/d01/20260907Z1200/tiles/5/16/11?variable=T2C'

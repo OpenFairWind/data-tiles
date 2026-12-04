@@ -16,6 +16,7 @@ For direct NetCDF delivery, generate and run the repository's [archive demo](../
 
 ```bash
 curl http://localhost:8080/api/netcdf
+curl 'http://localhost:8080/api/netcdf/wrf5/d01/frames?date=20260907'
 curl -o T2C.dnt1 \
   'http://localhost:8080/api/netcdf/wrf5/d01/20260907Z1200/tiles/5/16/11?variable=T2C'
 ```

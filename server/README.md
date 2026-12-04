@@ -26,7 +26,8 @@ The service reads containers without modifying them. Scientific responses preser
 | `GET /metrics` | process-local Prometheus text metrics |
 | `GET /api/datasets` | sorted identifiers of `.datatiles`, `.mbtiles`, and `.sqlite` files |
 | `GET /api/datasets/{dataset}/tiles/{z}/{x}/{y}` | exact stored scientific payload selected by query dimensions |
-| `GET /api/netcdf` | configured product allowlists and archive frames discovered on disk |
+| `GET /api/netcdf` | configured product allowlists and the domains that contain an `archive` directory |
+| `GET /api/netcdf/{product}/{domain}/frames?date={YYYYMMDD}` | frame times archived for one day; without `date`, the most recent populated day |
 | `GET /api/netcdf/{product}/{domain}/{time}/tiles/{z}/{x}/{y}?variable={name}` | numeric DNT1 sampled on demand from one NetCDF frame; optional `compression=none|zlib` |
 | `GET /maps` | published layers, excluding the full portrayal definition |
 | `GET /maps/{layer}` | complete layer configuration plus portrayal SHA-256 |
@@ -53,6 +54,8 @@ For example, `wrf5/d02/archive/2026/09/07/wrf5_d02_20260907Z1200.nc` is addresse
 ```text
 /api/netcdf/wrf5/d02/20260907Z1200/tiles/6/34/24?variable=T2C
 ```
+
+Discovery is bounded so that it remains usable on archives with many years of hourly frames on network file systems. `GET /api/netcdf` enumerates only each configured product directory and reports `domains` that contain an `archive` directory; it never lists frames. `GET /api/netcdf/{product}/{domain}/frames?date=20260907` enumerates exactly one day directory and returns `{"product", "domain", "date", "frames"}`, where `frames` are sorted `YYYYMMDDZhhmm` stamps whose file name and directory both conform to the layout above. When `date` is omitted, the server descends year, month, and day directories in reverse order and returns the most recent day that contains at least one conforming frame, enumerating at most 366 day directories; if none is found, `date` is `null` and `frames` is empty. Because forecast archives may already contain future valid times, "most recent" refers to directory order, not wall-clock time. An unconfigured product or a domain without an `archive` directory returns `404`; an invalid calendar `date` returns `422`. Unreadable directories (for example stale network file handles) are skipped rather than reported as errors.
 
 The product and variable MUST be declared in the configuration; an undeclared NetCDF variable is not served. The initial implementation accepts variables with rectilinear one-dimensional `latitude` and `longitude` dimensions and either no `time` dimension or a singleton `time` dimension. Other dimensions are rejected because selecting them implicitly would alter scientific meaning. Configure `DATATILES_NETCDF_TILE_SIZE` between 8 and 1024 (default 256).
 

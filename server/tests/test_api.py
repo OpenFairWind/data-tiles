@@ -91,8 +91,11 @@ def test_configured_netcdf_archive_serves_numeric_tiles(tmp_path, monkeypatch):
 
     listing = client.get("/api/netcdf")
     assert listing.status_code == 200
-    assert listing.json()["products"] == [{"id": "wrf5", "variables": ["T2C"],
-                                            "frames": [{"domain": "d01", "time": "20260907Z1200"}]}]
+    assert listing.json()["products"] == [{"id": "wrf5", "variables": ["T2C"], "domains": ["d01"]}]
+    latest = client.get("/api/netcdf/wrf5/d01/frames")
+    assert latest.status_code == 200
+    assert latest.json() == {"product": "wrf5", "domain": "d01", "date": "20260907", "frames": ["20260907Z1200"]}
+    assert client.get("/api/netcdf/wrf5/d01/frames", params={"date": "20260907"}).json()["frames"] == ["20260907Z1200"]
     response = client.get("/api/netcdf/wrf5/d01/20260907Z1200/tiles/0/0/0", params={"variable": "T2C"})
     assert response.status_code == 200
     decoded = decode_numeric_tile(response.content)
@@ -123,3 +126,35 @@ def test_cache_coalescing_locks_are_bounded():
     first = service._cache_lock("0" * 64)
     assert first is service._cache_lock("0" * 64)
     assert len({id(service._cache_lock(f"{index:064x}")) for index in range(5000)}) <= service.CACHE_LOCK_STRIPES
+
+
+def test_netcdf_frame_discovery_is_day_scoped(tmp_path, monkeypatch):
+    root = tmp_path / "netcdf"
+    archive = root / "wrf5" / "d02" / "archive"
+    for stamp in ("20251231Z0000", "20251231Z0100", "20260101Z0000"):
+        day = archive / stamp[:4] / stamp[4:6] / stamp[6:8]
+        day.mkdir(parents=True, exist_ok=True)
+        (day / f"wrf5_d02_{stamp}.nc").write_bytes(b"")
+    (archive / "2026" / "01" / "01" / "wrf5_d02_20260102Z0000.nc").write_bytes(b"")  # misplaced day
+    (archive / "2026" / "01" / "01" / "other_d02_20260101Z0100.nc").write_bytes(b"")  # foreign product
+    (archive / "2026" / "01" / "02").mkdir()  # newest day directory is empty
+    (archive / "0000" / "00" / "00").mkdir(parents=True)  # invalid calendar directory
+    (root / "wrf5" / "domains").mkdir()  # no archive directory: not a domain
+    (root / "wrf5" / "history-only" / "history").mkdir(parents=True)
+    products = tmp_path / "netcdf-products.json"
+    products.write_text(json.dumps({"wrf5": ["T2C"]}), encoding="utf-8")
+    monkeypatch.setattr(service, "NETCDF_ROOT", root)
+    monkeypatch.setattr(service, "NETCDF_PRODUCTS_FILE", products)
+    client = TestClient(service.app)
+
+    assert client.get("/api/netcdf").json()["products"] == [{"id": "wrf5", "variables": ["T2C"], "domains": ["d02"]}]
+    assert client.get("/api/netcdf/wrf5/d02/frames").json() == {
+        "product": "wrf5", "domain": "d02", "date": "20260101", "frames": ["20260101Z0000"]}
+    assert client.get("/api/netcdf/wrf5/d02/frames", params={"date": "20251231"}).json()["frames"] == [
+        "20251231Z0000", "20251231Z0100"]
+    assert client.get("/api/netcdf/wrf5/d02/frames", params={"date": "20240101"}).json()["frames"] == []
+    assert client.get("/api/netcdf/wrf5/d02/frames", params={"date": "20260230"}).status_code == 422
+    assert client.get("/api/netcdf/wrf5/d02/frames", params={"date": "2026-01-01"}).status_code == 422
+    assert client.get("/api/netcdf/wrf5/domains/frames").status_code == 404
+    assert client.get("/api/netcdf/ww33/d02/frames").status_code == 404
+    assert service.latest_archive_date(root, "wrf5", "d02", max_days=1) is None

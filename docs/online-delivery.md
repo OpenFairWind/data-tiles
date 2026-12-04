@@ -40,7 +40,8 @@ The reference implementation additionally exposes:
 - `GET /healthz` process liveness and `GET /readyz` layer-configuration readiness;
 - `GET /metrics` per-worker Prometheus text metrics;
 - `GET /api/datasets` available container identifiers;
-- `GET /api/netcdf` configured NetCDF products, variables, and archive frames;
+- `GET /api/netcdf` configured NetCDF products, variables, and archive domains;
+- `GET /api/netcdf/{product}/{domain}/frames?date={YYYYMMDD}` frame times of one archive day, defaulting to the most recent populated day;
 - `GET /api/netcdf/{product}/{domain}/{time}/tiles/{z}/{x}/{y}?variable={name}` on-demand numeric DNT1 derivation from one configured archive frame;
 - `GET /maps` published-layer discovery and `GET /maps/{layer}` layer detail with the canonical portrayal digest;
 - `GET /maps/{layer}/dimensions` fixed and declared dimensions;
