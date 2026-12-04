@@ -67,7 +67,8 @@ if ( 'shortcode' === $scenario ) {
 	$report['accepted']        = $ok['layers'];
 	$report['accepted_models'] = $ok['models'];
 } elseif ( 'appearance' === $scenario ) {
-	$html = render_shortcode( array( 'theme' => 'dark', 'accent' => '#0A84FF', 'aspect' => '16:9', 'interpolate' => 'false', 'domain' => 'auto' ) );
+	$html = render_shortcode( array( 'theme' => 'dark', 'accent' => '#0A84FF', 'aspect' => '16:9', 'interpolate' => 'false', 'domain' => 'auto', 'height' => '100 VH' ) );
+	$report['heights'] = array_map( 'DataTiles\\Weather\\clean_height', array( '100vh', '5vh', '480', '9999', '50%', 'calc(1px)', '' ) );
 	$report['html'] = $html;
 	if ( preg_match( '/data-dtw-config="([^"]*)"/', $html, $m ) ) {
 		$report['config'] = json_decode( html_entity_decode( $m[1], ENT_QUOTES, 'UTF-8' ), true );

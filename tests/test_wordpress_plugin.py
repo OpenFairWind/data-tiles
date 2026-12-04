@@ -185,6 +185,17 @@ def test_appearance_theme_and_interpolation_configuration(tmp_path):
     page = html.unescape(report["html"])
     assert 'data-dtw-aspect="16/9"' in page and "--dtw-aspect:16/9" in page
     assert 'data-dtw-theme="dark"' in page
+    assert "--dtw-height:100dvh" in page, "window-relative heights use dynamic viewport units"
+    assert report["heights"] == ["100vh", "20vh", "480", "2000", "", "", ""]
+    assert cfg["fullscreen"] == "screen" and look["controls"]["fullscreen"] is True
+
+
+def test_fullscreen_and_full_window_modes_are_implemented():
+    app = (PLUGIN / "assets/js/weather-app.js").read_text(encoding="utf-8")
+    css = (PLUGIN / "assets/css/weather.css").read_text(encoding="utf-8")
+    assert "requestFullscreen" in app and "webkitRequestFullscreen" in app
+    assert "setWindowMode(true)" in app, "full-window fallback when the Fullscreen API is absent or refused"
+    assert ".dtw:fullscreen" in css and ".dtw.dtw-maximized" in css and "100dvh" in css
 
 
 def test_catalogue_models_match_server_demo_domains():

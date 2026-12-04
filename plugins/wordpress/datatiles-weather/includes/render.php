@@ -21,7 +21,7 @@ function render_block( array $attributes ): string {
 }
 
 /**
- * Shortcode handler: [datatiles_weather layer="wind" lat="40.8" lon="14.25" zoom="5" height="620" aspect="16/9"
+ * Shortcode handler: [datatiles_weather layer="wind" lat="40.8" lon="14.25" zoom="5" height="620|100vh" aspect="16/9"
  * domain="auto|d01" time="20261204Z1200" particles="true" interpolate="true" theme="auto|system|light|dark" accent="#0a84ff" title="…"].
  *
  * @param array<string,string>|string $atts Shortcode attributes.
@@ -97,6 +97,7 @@ function build_config( array $a ): array {
 		'opacity'      => (float) $s['opacity'],
 		'particles'    => (bool) $parts,
 		'interpolate'  => (bool) $interp,
+		'fullscreen'   => 'window' === $s['fullscreen_mode'] ? 'window' : 'screen',
 		'appearance'   => $look,
 		'basemap'      => array(
 			'enabled'     => (bool) $s['basemap_enabled'] && '' !== $s['basemap_url'],
@@ -133,6 +134,7 @@ function strings(): array {
 		'zoomIn'           => __( 'Zoom in', 'datatiles-weather' ),
 		'zoomOut'          => __( 'Zoom out', 'datatiles-weather' ),
 		'fullscreen'       => __( 'Full screen', 'datatiles-weather' ),
+		'exitFullscreen'   => __( 'Exit full screen', 'datatiles-weather' ),
 		'model'            => __( 'Domain', 'datatiles-weather' ),
 		'timeline'         => __( 'Forecast time', 'datatiles-weather' ),
 		'unit'             => __( 'Change unit', 'datatiles-weather' ),
@@ -169,14 +171,15 @@ function render_map( array $a, bool $is_block ): string {
 	wp_enqueue_style( STYLE );
 	wp_enqueue_script_module( MODULE_ID );
 
-	$height = (int) bounded_float( ( $a['height'] ?? '' ) === '' ? null : $a['height'], 240, 2000, $s['height'] );
+	$height = clean_height( $a['height'] ?? '' );
+	$height = height_css( '' !== $height ? $height : ( '' !== clean_height( $s['height'] ) ? clean_height( $s['height'] ) : '620' ) );
 	$cfg    = build_config( $a );
 	$config = wp_json_encode( $cfg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 	$aspect = clean_aspect( $a['aspect'] ?? '' );
 	$aspect = '' !== $aspect ? $aspect : $s['aspect'];
 	$attrs  = array(
 		'class'           => 'dtw-root',
-		'style'           => '--dtw-height:' . $height . 'px' . ( '' !== $aspect ? ';--dtw-aspect:' . $aspect : '' ),
+		'style'           => '--dtw-height:' . $height . ( '' !== $aspect ? ';--dtw-aspect:' . $aspect : '' ),
 		'data-dtw-config' => $config,
 	);
 	if ( '' !== $aspect ) {

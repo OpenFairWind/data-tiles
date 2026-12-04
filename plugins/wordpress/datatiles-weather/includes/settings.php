@@ -50,6 +50,7 @@ function default_settings(): array {
 		'hidden_controls'     => array(),
 		'dark_selectors'      => '',
 		'light_selectors'     => '',
+		'fullscreen_mode'     => 'screen',
 	);
 }
 
@@ -57,7 +58,7 @@ function default_settings(): array {
 const THEMES = array( 'auto', 'system', 'light', 'dark' );
 
 /** Interface controls an administrator may hide. */
-const CONTROLS = array( 'title', 'layers', 'model', 'legend', 'timeline', 'zoom', 'info' );
+const CONTROLS = array( 'title', 'layers', 'model', 'legend', 'timeline', 'zoom', 'info', 'fullscreen' );
 
 /**
  * A CSS colour #rrggbb, or '' when invalid.
@@ -77,6 +78,33 @@ function clean_color( $value ): string {
 function clean_font( $value ): string {
 	$value = trim( (string) $value );
 	return preg_match( '/^[A-Za-z0-9 ,"\'_-]{1,200}$/', $value ) ? $value : '';
+}
+
+/**
+ * A map height token: pixels (240–2000, as a number) or a share of the browser
+ * window height ("20vh"–"100vh"). Returns '' for anything else.
+ *
+ * @param mixed $value Input.
+ */
+function clean_height( $value ): string {
+	$value = strtolower( str_replace( ' ', '', (string) $value ) );
+	if ( preg_match( '/^(\d{1,3})vh$/', $value, $m ) ) {
+		return max( 20, min( 100, (int) $m[1] ) ) . 'vh';
+	}
+	if ( is_numeric( $value ) && is_finite( (float) $value ) ) {
+		return (string) (int) max( 240, min( 2000, (float) $value ) );
+	}
+	return '';
+}
+
+/**
+ * CSS length for a height token: pixels, or dynamic viewport units so that
+ * mobile browser toolbars are taken into account.
+ *
+ * @param string $token Token from clean_height().
+ */
+function height_css( string $token ): string {
+	return str_ends_with( $token, 'vh' ) ? substr( $token, 0, -2 ) . 'dvh' : $token . 'px';
 }
 
 /**
@@ -188,7 +216,8 @@ function sanitize_settings( $input ): array {
 	$out['center_lat']       = bounded_float( $input['center_lat'] ?? null, -85.0, 85.0, $out['center_lat'] );
 	$out['center_lon']       = bounded_float( $input['center_lon'] ?? null, -180.0, 180.0, $out['center_lon'] );
 	$out['zoom']             = bounded_float( $input['zoom'] ?? null, 2.0, 11.0, $out['zoom'] );
-	$out['height']           = (int) bounded_float( $input['height'] ?? null, 320, 2000, $out['height'] );
+	$height                  = clean_height( $input['height'] ?? '' );
+	$out['height']           = '' !== $height ? $height : (string) $out['height'];
 	$out['max_data_zoom']    = (int) bounded_float( $input['max_data_zoom'] ?? null, 0, 12, $out['max_data_zoom'] );
 	$out['max_days']         = (int) bounded_float( $input['max_days'] ?? null, 1, 31, $out['max_days'] );
 	$out['opacity']          = bounded_float( $input['opacity'] ?? null, 0.1, 1.0, $out['opacity'] );
@@ -232,6 +261,7 @@ function sanitize_settings( $input ): array {
 	$out['hidden_controls'] = array_values( array_intersect( CONTROLS, $hidden ) );
 	$out['dark_selectors']  = clean_selectors( $input['dark_selectors'] ?? '' );
 	$out['light_selectors'] = clean_selectors( $input['light_selectors'] ?? '' );
+	$out['fullscreen_mode'] = 'window' === ( $input['fullscreen_mode'] ?? '' ) ? 'window' : 'screen';
 	return $out;
 }
 
@@ -337,8 +367,17 @@ function render_settings_page(): void {
 					</td>
 				</tr>
 				<tr>
-					<th scope="row"><label for="dtw-height"><?php esc_html_e( 'Height (px)', 'datatiles-weather' ); ?></label></th>
-					<td><input id="dtw-height" class="small-text" type="number" min="320" max="2000" name="<?php echo esc_attr( $name( 'height' ) ); ?>" value="<?php echo esc_attr( (string) $s['height'] ); ?>"></td>
+					<th scope="row"><label for="dtw-height"><?php esc_html_e( 'Height', 'datatiles-weather' ); ?></label></th>
+					<td><input id="dtw-height" class="small-text code" type="text" name="<?php echo esc_attr( $name( 'height' ) ); ?>" value="<?php echo esc_attr( (string) $s['height'] ); ?>">
+					<p class="description"><?php esc_html_e( 'Pixels (240–2000, for example 620) or a share of the browser window height (20vh–100vh; 100vh fills the window).', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="dtw-fs"><?php esc_html_e( 'Full-screen button', 'datatiles-weather' ); ?></label></th>
+					<td><select id="dtw-fs" name="<?php echo esc_attr( $name( 'fullscreen_mode' ) ); ?>">
+						<option value="screen" <?php selected( $s['fullscreen_mode'], 'screen' ); ?>><?php esc_html_e( 'Whole screen (browser full-screen mode; whole window where unavailable)', 'datatiles-weather' ); ?></option>
+						<option value="window" <?php selected( $s['fullscreen_mode'], 'window' ); ?>><?php esc_html_e( 'Whole browser window', 'datatiles-weather' ); ?></option>
+					</select>
+					<p class="description"><?php esc_html_e( 'Escape or the same button returns to the page. Hide the button under Appearance → Hidden controls.', 'datatiles-weather' ); ?></p></td>
 				</tr>
 				<tr>
 					<th scope="row"><label for="dtw-opacity"><?php esc_html_e( 'Field opacity', 'datatiles-weather' ); ?></label></th>

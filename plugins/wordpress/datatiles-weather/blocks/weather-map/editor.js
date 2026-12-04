@@ -18,7 +18,7 @@
 					el( TextControl, { label: __( 'Latitude', 'datatiles-weather' ), type: 'number', value: a.lat, onChange: set( 'lat' ) } ),
 					el( TextControl, { label: __( 'Longitude', 'datatiles-weather' ), type: 'number', value: a.lon, onChange: set( 'lon' ) } ),
 					el( TextControl, { label: __( 'Zoom (2–11)', 'datatiles-weather' ), type: 'number', value: a.zoom, onChange: set( 'zoom' ) } ),
-					el( TextControl, { label: __( 'Height in pixels', 'datatiles-weather' ), type: 'number', value: a.height, onChange: set( 'height' ) } ),
+					el( TextControl, { label: __( 'Height (pixels, or 20vh–100vh of the window)', 'datatiles-weather' ), value: a.height, onChange: set( 'height' ) } ),
 					el( TextControl, { label: __( 'Aspect ratio (e.g. 16/9; overrides the height)', 'datatiles-weather' ), value: a.aspect, onChange: set( 'aspect' ) } )
 				),
 				el( PanelBody, { title: __( 'Appearance', 'datatiles-weather' ), initialOpen: false },

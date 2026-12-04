@@ -23,7 +23,7 @@ const STRINGS = {
   noLayers: "No configured layer matches the products and variables declared by the DataTiles server.",
   play: "Play forecast", pause: "Pause", layers: "Layers", particles: "Particles", isolines: "Isolines",
   smooth: "Interpolate when zooming", info: "About this layer", close: "Close", zoomIn: "Zoom in", zoomOut: "Zoom out",
-  fullscreen: "Full screen", model: "Domain", auto: "Auto", timeline: "Forecast time", unit: "Change unit",
+  fullscreen: "Full screen", exitFullscreen: "Exit full screen", model: "Domain", auto: "Auto", timeline: "Forecast time", unit: "Change unit",
   noData: "No data at this location", noFrames: "The DataTiles server lists no frames for this model domain.",
   notice: "Uncertified numerical model output. Not for navigation.",
   source: "Source", storedUnit: "Stored unit", serverDerivation: "Server derivation", clientPortrayal: "Client portrayal",
@@ -46,11 +46,12 @@ const ICONS = {
   info: "M12 8h.01M11 12h1v5h1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
   play: "M8 5v14l11-7z", pause: "M7 5h4v14H7zM13 5h4v14h-4z",
   plus: "M12 5v14M5 12h14", minus: "M5 12h14", expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  collapse: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
   close: "M6 6l12 12M18 6L6 18",
 };
 
 const UNIT_LABELS = { "m s-1": "m/s", degC: "°C", hPa: "hPa", "%": "%", m: "m", mm: "mm", degree: "°", s: "s", 1: "1" };
-const CONTROLS = ["title", "layers", "model", "legend", "timeline", "zoom", "info"];
+const CONTROLS = ["title", "layers", "model", "legend", "timeline", "zoom", "info", "fullscreen"];
 
 /* ------------------------------------------------------------------ */
 /* DOM helpers (no HTML parsing of server- or admin-supplied strings). */
@@ -159,8 +160,10 @@ export class WeatherExplorer {
     this.menuButton = h("button", { class: "dtw-btn dtw-menu-toggle", type: "button", "aria-expanded": "false", "aria-label": t("layers"),
       onclick: () => this.toggleMenu() }, icon("layers"));
     this.infoButton = h("button", { class: "dtw-btn dtw-info-btn", type: "button", onclick: () => this.toggleInfo(true) }, icon("info"), h("span", {}, t("info")));
+    this.expandButton = h("button", { class: "dtw-btn dtw-expand", type: "button", "aria-label": t("fullscreen"), "aria-pressed": "false",
+      title: t("fullscreen"), onclick: () => this.toggleExpanded() }, icon("expand"));
     this.menu = h("nav", { class: "dtw-ui dtw-menu", "aria-label": t("layers") },
-      this.menuButton,
+      h("div", { class: "dtw-menu-top" }, this.expandButton, this.menuButton),
       h("div", { class: "dtw-menu-body" }, this.layerList,
         h("div", { class: "dtw-toggles" }, this.toggleParticles.el, this.toggleIsolines.el, this.toggleSmooth.el),
         this.infoButton));
@@ -175,8 +178,7 @@ export class WeatherExplorer {
 
     this.zoomBox = h("div", { class: "dtw-ui dtw-zoom" },
       h("button", { class: "dtw-btn", type: "button", "aria-label": t("zoomIn"), onclick: () => this.zoomBy(1) }, icon("plus")),
-      h("button", { class: "dtw-btn", type: "button", "aria-label": t("zoomOut"), onclick: () => this.zoomBy(-1) }, icon("minus")),
-      h("button", { class: "dtw-btn", type: "button", "aria-label": t("fullscreen"), onclick: () => this.fullscreen() }, icon("expand")));
+      h("button", { class: "dtw-btn", type: "button", "aria-label": t("zoomOut"), onclick: () => this.zoomBy(-1) }, icon("minus")));
 
     this.legendCanvas = h("canvas", { class: "dtw-legend-bar", width: 256, height: 1, "aria-hidden": "true" });
     this.legendTicks = h("div", { class: "dtw-legend-ticks", "aria-hidden": "true" });
@@ -205,6 +207,11 @@ export class WeatherExplorer {
     this.root.append(this.mapEl, this.progress, this.header, this.menu, this.zoomBox, this.legend,
       this.timeline, this.picker, this.info, this.hint, this.status, this.footer);
     this.root.addEventListener("keydown", (e) => { if (e.key === "Escape") { this.closePicker(); this.toggleInfo(false); this.toggleMenu(false); } });
+    this.onFullscreenChange = () => this.syncExpanded();
+    document.addEventListener("fullscreenchange", this.onFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", this.onFullscreenChange);
+    this.onWindowKey = (e) => { if (e.key === "Escape" && this.windowMode) this.setWindowMode(false); };
+    document.addEventListener("keydown", this.onWindowKey);
   }
 
   onResize() {
@@ -226,9 +233,82 @@ export class WeatherExplorer {
     this.map.zoomAround(this.map.width / 2, this.map.height / 2, Math.round(this.map.zoom) + d);
   }
 
-  fullscreen() {
-    if (document.fullscreenElement) document.exitFullscreen();
-    else this.root.requestFullscreen?.();
+  /* ---------------- full screen and full window ---------------- */
+
+  fullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+
+  isExpanded() {
+    return this.windowMode || this.fullscreenElement() === this.root;
+  }
+
+  /**
+   * Expand to the whole screen with the Fullscreen API ("screen", default) or
+   * to the whole browser window ("window"). Where the Fullscreen API is absent
+   * (for example iPhone Safari) or refused (for example an iframe without
+   * allow="fullscreen"), the map falls back to the full browser window.
+   */
+  async toggleExpanded(force) {
+    const expand = force ?? !this.isExpanded();
+    if (!expand) {
+      if (this.windowMode) this.setWindowMode(false);
+      if (this.fullscreenElement()) await (document.exitFullscreen?.() || document.webkitExitFullscreen?.());
+      return;
+    }
+    const request = this.root.requestFullscreen || this.root.webkitRequestFullscreen;
+    const enabled = document.fullscreenEnabled ?? document.webkitFullscreenEnabled ?? Boolean(request);
+    if (this.cfg.fullscreen === "screen" && request && enabled) {
+      // Some embedded browsers neither grant nor refuse the request; after a
+      // short wait the full-window mode is used and a late grant is undone.
+      const granted = await Promise.race([
+        Promise.resolve(request.call(this.root, { navigationUI: "hide" })).then(() => true, () => false),
+        new Promise((r) => setTimeout(() => r(false), 1200)),
+      ]);
+      if (granted && this.fullscreenElement() === this.root) return;
+      this.fullscreenAbandoned = true;
+    }
+    this.setWindowMode(true);
+  }
+
+  /** Full-window mode: the map is moved to <body> and fixed over the page. */
+  setWindowMode(on) {
+    if (Boolean(this.windowMode) === on) return;
+    this.windowMode = on;
+    if (on) {
+      // A placeholder keeps the page layout; moving to <body> escapes ancestors
+      // whose transform, filter or overflow would otherwise clip a fixed box.
+      this.placeholder = h("div", { class: "dtw-placeholder", "aria-hidden": "true" });
+      this.placeholder.style.height = `${this.root.offsetHeight}px`;
+      this.root.replaceWith(this.placeholder);
+      document.body.append(this.root);
+      document.documentElement.classList.add("dtw-scroll-lock");
+    } else {
+      this.fullscreenAbandoned = false;
+      this.placeholder?.replaceWith(this.root);
+      this.placeholder = null;
+      if (!instances.some((i) => i !== this && i.windowMode)) document.documentElement.classList.remove("dtw-scroll-lock");
+    }
+    this.syncExpanded();
+    this.expandButton.focus({ preventScroll: true });
+    if (!on) this.root.scrollIntoView({ block: "nearest" });
+  }
+
+  syncExpanded() {
+    if (this.fullscreenAbandoned && this.windowMode && this.fullscreenElement() === this.root) {
+      this.fullscreenAbandoned = false;
+      (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+    }
+    const expanded = this.isExpanded();
+    this.root.classList.toggle("dtw-maximized", Boolean(this.windowMode));
+    this.root.classList.toggle("dtw-expanded", expanded);
+    if (this.map) this.map.forceDirect = expanded;
+    const label = this.t(expanded ? "exitFullscreen" : "fullscreen");
+    this.expandButton.replaceChildren(icon(expanded ? "collapse" : "expand"));
+    this.expandButton.setAttribute("aria-pressed", String(expanded));
+    this.expandButton.setAttribute("aria-label", label);
+    this.expandButton.title = label;
+    this.theme?.apply();
   }
 
   showHint(kind) {
@@ -1040,6 +1120,10 @@ export class WeatherExplorer {
   }
 
   destroy() {
+    this.setWindowMode(false);
+    document.removeEventListener("fullscreenchange", this.onFullscreenChange);
+    document.removeEventListener("webkitfullscreenchange", this.onFullscreenChange);
+    document.removeEventListener("keydown", this.onWindowKey);
     this.state.playing = false;
     cancelAnimationFrame(this.particleFrame);
     this.resizeObserver.disconnect();
@@ -1100,6 +1184,7 @@ export function normaliseConfig(c = {}) {
     particleSpeed: num(c.particleSpeed, 0.25),
     interpolate: c.interpolate !== false && c.smooth !== false,
     cooperative: c.cooperative !== false,
+    fullscreen: c.fullscreen === "window" ? "window" : "screen",
     playbackMs: num(c.playbackMs, 900),
     maxDays: clamp(num(c.maxDays, 7), 1, 31),
     isolineStride: clamp(Math.round(num(c.isolineStride, 4)), 1, 32),

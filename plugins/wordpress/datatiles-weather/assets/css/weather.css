@@ -56,12 +56,19 @@
   color-scheme: light;
 }
 .dtw[data-dtw-theme="dark"] { color-scheme: dark; }
-.dtw:fullscreen { height: 100vh; border-radius: 0; }
+/* Full screen (Fullscreen API) and full window (fixed over the page, used where
+ * the Fullscreen API is unavailable or refused, or when configured). */
+.dtw:fullscreen, .dtw.dtw-maximized {
+  width: 100vw; height: 100vh; height: 100dvh; min-height: 0; max-width: none; aspect-ratio: auto; margin: 0; border-radius: 0;
+}
+.dtw.dtw-maximized { position: fixed; inset: 0; z-index: 100000; margin: 0 !important; }
+.dtw:fullscreen::backdrop { background: var(--dtw-map-bg); }
+.dtw-expanded .dtw-mapbox { touch-action: none; }
+html.dtw-scroll-lock, html.dtw-scroll-lock body { overflow: hidden; }
 .dtw *, .dtw *::before, .dtw *::after { box-sizing: border-box; }
 .dtw button, .dtw select { font: inherit; color: inherit; }
 
 .dtw-mapbox { position: absolute; inset: 0; outline: none; cursor: grab; touch-action: pan-y; }
-.dtw:fullscreen .dtw-mapbox { touch-action: none; }
 .dtw-hint {
   font-family: var(--dtw-font);
   position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; pointer-events: none;
@@ -101,6 +108,7 @@
 
 /* Layer menu (right) */
 .dtw-menu { top: 10px; right: 10px; width: 190px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-height: calc(100% - 120px); }
+.dtw-menu-top { display: flex; gap: 6px; }
 .dtw-menu-toggle { display: none; }
 .dtw-menu-body { width: 100%; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .dtw-layer-list { display: flex; flex-direction: column; gap: 3px; padding: 5px; border-radius: var(--dtw-radius); background: var(--dtw-bg); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
@@ -202,7 +210,7 @@
 .dtw-info-close { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; padding: 0; border: 0; background: transparent; cursor: pointer; color: var(--dtw-muted); }
 
 /* Administrator-hidden controls */
-.dtw-no-title .dtw-brand, .dtw-no-title .dtw-title, .dtw-no-layers .dtw-menu, .dtw-no-legend .dtw-legend,
+.dtw-no-title .dtw-brand, .dtw-no-title .dtw-title, .dtw-no-layers .dtw-menu-toggle, .dtw-no-layers .dtw-menu-body, .dtw-no-fullscreen .dtw-expand, .dtw-no-legend .dtw-legend,
 .dtw-no-timeline .dtw-timeline, .dtw-no-zoom .dtw-zoom, .dtw-no-info .dtw-info-btn { display: none !important; }
 .dtw-no-model .dtw-model, .dtw-model.dtw-single-domain .dtw-select { display: none; }
 .dtw-no-timeline .dtw-legend, .dtw-no-timeline .dtw-zoom { bottom: 34px; }

@@ -151,9 +151,10 @@ export class SlippyMap {
     if (viewMoved) this.emit("move", this);
   }
 
-  /** Whether direct gestures apply (non-cooperative map, or full screen). */
+  /** Whether direct gestures apply (non-cooperative map, full screen, or full window). */
   direct() {
-    return !this.cooperative || Boolean(document.fullscreenElement && document.fullscreenElement.contains(this.el));
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    return !this.cooperative || this.forceDirect === true || Boolean(fs && fs.contains(this.el));
   }
 
   bindEvents() {
