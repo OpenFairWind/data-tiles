@@ -62,10 +62,24 @@ export function formatFrameTime(stamp, locale = "en", options = {}) {
 }
 
 /** Build the DNT1 tile URL. Only numeric data endpoints are ever addressed. */
-export function tileUrl(base, { product, domain, time, variable, z, x, y }) {
+/**
+ * URL of a server path. The base is either a server root or a WordPress REST
+ * base; with plain permalinks the latter is `index.php?rest_route=/…`, whose
+ * query value the path continues, and parameters then follow with `&`.
+ */
+export function apiUrl(base, path, params = {}) {
   const root = String(base || "").replace(/\/+$/, "");
   const enc = encodeURIComponent;
-  return `${root}/api/netcdf/${enc(product)}/${enc(domain)}/${enc(time)}/tiles/${z}/${x}/${y}?variable=${enc(variable)}`;
+  const qs = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== null && v !== "")
+    .map(([k, v]) => `${enc(k)}=${enc(v)}`)
+    .join("&");
+  return `${root}${path}${qs ? (root.includes("?") ? "&" : "?") + qs : ""}`;
+}
+
+export function tileUrl(base, { product, domain, time, variable, z, x, y }) {
+  const enc = encodeURIComponent;
+  return apiUrl(base, `/api/netcdf/${enc(product)}/${enc(domain)}/${enc(time)}/tiles/${z}/${x}/${y}`, { variable });
 }
 
 /* ------------------------------------------------------------------ */

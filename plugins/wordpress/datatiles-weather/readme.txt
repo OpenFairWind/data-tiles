@@ -27,12 +27,14 @@ Visitors' browsers contact:
 
 If the administrator enables weather stations, the WordPress server (not the visitor's browser) requests the sensor-network portal configured in the settings (default https://network.meteo.uniparthenope.it): its home page, to discover stations, and the public snapshot of each station. The portal receives the site's address and user agent, not visitors' data.
 
-The DataTiles server and basemap provider receive the visitor's IP address, user agent and requested map area. The plugin sets no cookies; it stores preferred display units in the browser's local storage.
+If the administrator enables "Relay through this site", browsers request discovery, frame listings and numeric tiles from this WordPress site instead, and the site forwards them unchanged to the DataTiles server, which then receives the site's address rather than visitors'.
+
+The DataTiles server (without the relay) and basemap provider receive the visitor's IP address, user agent and requested map area. The plugin sets no cookies; it stores preferred display units in the browser's local storage.
 
 == Installation ==
 
 1. Upload the `datatiles-weather` folder to `wp-content/plugins/` and activate it.
-2. Open Settings → DataTiles Weather and enter the DataTiles server URL. The server must be version 1.3 or later, serve direct NetCDF products, and allow this site's origin in `DATATILES_CORS_ORIGINS`. An HTTPS site needs an HTTPS DataTiles server.
+2. Open Settings → DataTiles Weather and enter the DataTiles server URL. The server must be version 1.3 or later, serve direct NetCDF products, and allow this site's origin in `DATATILES_CORS_ORIGINS`. An HTTPS site needs an HTTPS DataTiles server, unless "Relay through this site" is enabled; with the relay, the server must be reachable from the WordPress host and needs no CORS setting.
 3. Insert the "DataTiles Weather Map" block, or the shortcode `[datatiles_weather layer="wind" lat="40.8" lon="14.25" zoom="6" height="620"]`.
 
 == Frequently Asked Questions ==
@@ -47,7 +49,11 @@ With the default "Follow the portal" mode it matches common dark-mode classes an
 
 = Does the plugin cache or proxy data? =
 
-Model tiles are not proxied: they flow directly from the DataTiles server to the browser and are cached only in browser memory for the page's lifetime. Weather-station observations are proxied and cached by the WordPress site (transients of 1 to 15 minutes, depending on the window) through the REST route `/wp-json/datatiles-weather/v1/observations`.
+By default model tiles are not proxied: they flow directly from the DataTiles server to the browser and are cached only in browser memory for the page's lifetime. With "Relay through this site" they pass through the WordPress site unchanged and are not cached by the plugin; the upstream Cache-Control lets a page cache or CDN store them. Weather-station observations are proxied and cached by the WordPress site (transients of 1 to 15 minutes, depending on the window) through the REST route `/wp-json/datatiles-weather/v1/observations`.
+
+= Can I use an HTTP-only DataTiles server on an HTTPS site? =
+
+Yes, with "Relay through this site": browsers then request data from the WordPress site, which forwards only discovery, frame-listing and numeric-tile requests to the server and returns the responses unchanged. Every tile then passes through PHP, so serving the DataTiles server over HTTPS is still preferable where possible. With the relay, the API key stays on the WordPress server.
 
 = Can the map show station data older than one week? =
 
