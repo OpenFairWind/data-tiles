@@ -69,3 +69,9 @@ h1, h2, h3, .dt-brand-name { font-family: 'Encode Sans Condensed', var(--dt-font
 }
 .ol-attribution { font-size: .7rem; }
 .dt-playground pre { max-height: 420px; overflow: auto; }
+/* Administration: complete API keys (eye / copy) and the impersonation banner. */
+.dt-key-text { word-break: break-all; }
+.dt-key-btn { line-height: 1; color: var(--bs-secondary-color); }
+.dt-key-btn:hover, .dt-key-btn:focus-visible { color: var(--dt-primary); }
+.dt-icon { width: 1rem; height: 1rem; fill: currentColor; vertical-align: -.125em; }
+.dt-impersonation { background: var(--dt-warning); color: #111; }

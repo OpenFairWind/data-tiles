@@ -17,7 +17,7 @@ from .models import Base, Role, User
 
 LOG = logging.getLogger(__name__)
 
-#: Seeded roles. Only ``administrator`` and ``user`` exist for now.
+#: Seeded roles; administrators may add further roles (``roles.manage``).
 DEFAULT_ROLES = {
     "administrator": ("Full administrative rights", "*"),
     "user": ("Registered user: may request and test own API keys", "keys.own"),
@@ -50,7 +50,7 @@ def init_engine(app) -> None:
 
 #: Columns added after 0.1.0 databases were created: ``create_all`` does not alter tables.
 ADDED_COLUMNS = {
-    "api_keys": {"allowed_origin": "VARCHAR(255)", "app_id": "VARCHAR(255)"},
+    "api_keys": {"allowed_origin": "VARCHAR(255)", "app_id": "VARCHAR(255)", "secret_encrypted": "TEXT"},
 }
 
 

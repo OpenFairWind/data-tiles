@@ -1,12 +1,19 @@
 {% extends "base.html" %}
 {% block title %}Roles · {{ site['site.name'] }}{% endblock %}
 {% block content %}
-<h1 class="h3 dt-hero mb-3">Roles</h1>
-<p class="text-body-secondary">Two roles exist in this release. Assign them to users on the user page.</p>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 dt-hero mb-0">Roles</h1>
+  {% if can('roles.manage') %}<a class="btn btn-sm btn-primary" href="{{ url_for('admin.role_new') }}">New role</a>{% endif %}
+</div>
+<p class="text-body-secondary small">A user holds the union of the permissions of their roles. Assign roles on the user page. The built-in roles <code>administrator</code> and <code>user</code> cannot be renamed or deleted, and <code>administrator</code> always holds <code>*</code>.</p>
 <div class="table-responsive"><table class="table small align-middle">
-  <thead><tr><th>Role</th><th>Description</th><th>Permissions</th></tr></thead>
-  <tbody>{% for role in roles %}<tr><td><strong>{{ role.name }}</strong></td><td>{{ role.description }}</td>
-    <td>{% for p in role.permission_set()|sort %}<span class="badge text-bg-secondary me-1" title="{{ permissions.get(p, '') }}">{{ p }}</span>{% endfor %}</td></tr>{% endfor %}</tbody>
+  <thead><tr><th>Role</th><th>Description</th><th>Permissions</th><th class="text-end">Users</th><th></th></tr></thead>
+  <tbody>{% for role in roles %}<tr><td><strong>{{ role.name }}</strong>{% if role.builtin %} <span class="badge text-bg-light">built-in</span>{% endif %}</td><td>{{ role.description }}</td>
+    <td>{% for p in role.permission_set()|sort %}<span class="badge text-bg-secondary me-1" title="{{ permissions.get(p, '') }}">{{ p }}</span>{% else %}<span class="text-body-secondary">none</span>{% endfor %}</td>
+    <td class="text-end">{{ counts.get(role.id, 0) }}</td>
+    <td class="text-end text-nowrap">{% if can('roles.manage') %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.role_edit', role_id=role.id) }}">Edit</a>
+      {% if not role.builtin %}<form method="post" action="{{ url_for('admin.role_delete', role_id=role.id) }}" class="d-inline" onsubmit="return confirm('Delete the role {{ role.name }}? Its users keep their other roles.')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger" type="submit">Delete</button></form>{% endif %}{% endif %}</td></tr>{% endfor %}</tbody>
 </table></div>
 <h2 class="h6 mt-4">Permission reference</h2>
 <dl class="row small">{% for name, text in permissions.items() %}<dt class="col-sm-3"><code>{{ name }}</code></dt><dd class="col-sm-9">{{ text }}</dd>{% endfor %}</dl>
