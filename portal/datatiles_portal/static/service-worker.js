@@ -4,7 +4,7 @@
  * - Data (/api, /maps), account, and administration requests are never cached here:
  *   scientific responses must come from the server, and private pages must not persist.
  */
-const VERSION = 'datatiles-portal-v1';
+const VERSION = 'datatiles-portal-v2';
 const SHELL = ['/offline', '/static/bootstrap.min.css', '/static/bootstrap.bundle.min.js', '/static/app.css',
   '/static/pwa.js', '/static/browser.js', '/js/datatiles-client.js', '/static/icons/icon-192.png', '/static/icons/icon-512.png'];
 const NEVER = ['/api', '/maps', '/admin', '/account', '/login', '/logout', '/register', '/forgot', '/sso', '/docs', '/openapi.json'];

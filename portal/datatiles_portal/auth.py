@@ -8,7 +8,7 @@ import time
 from urllib.parse import urljoin
 
 from authlib.integrations.flask_client import OAuth
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import func, select
@@ -17,7 +17,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from . import settings as cfg
 from .db import get_db
 from .models import Role, User, utcnow
-from .services import audit, client_ip, safe_next, send_mail
+from .services import IMPERSONATOR, audit, client_ip, impersonator, safe_next, send_mail
 
 bp = Blueprint("auth", __name__)
 EMAIL = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
@@ -108,6 +108,7 @@ def login():
             return render_template("login.html", next=target, providers=sso_providers()), 429
         user = db.scalar(select(User).where(func.lower(User.username) == name))
         if user and user.active and user.password_hash and check_password_hash(user.password_hash, request.form.get("password", "")):
+            session.pop(IMPERSONATOR, None)
             login_user(user, remember=request.form.get("remember") == "1")
             user.last_login_at = utcnow()
             audit(db, "login", user.username)
@@ -127,8 +128,37 @@ def logout():
     db = get_db()
     audit(db, "logout", current_user.username)
     db.commit()
+    session.pop(IMPERSONATOR, None)
     logout_user()
     return redirect(url_for("public.index"))
+
+
+@bp.post("/impersonation/stop")
+@login_required
+def impersonation_stop():
+    """End impersonation and sign the administrator back in, like leaving ``sudo``.
+
+    If the administrator's account was meanwhile disabled, deleted, or lost the
+    permission, the session is closed instead.
+    """
+    db = get_db()
+    real = impersonator()
+    if real is None:
+        return redirect(url_for("public.index"))
+    target = current_user.username
+    audit(db, "impersonation_ended", target)
+    db.commit()
+    session.pop(IMPERSONATOR, None)
+    admin = db.get(User, int(real.get("id", 0)))
+    if admin is None or not admin.active or not admin.can("users.impersonate"):
+        logout_user()
+        flash("Impersonation ended; sign in again.", "info")
+        return redirect(url_for(".login"))
+    login_user(admin, remember=False, fresh=False)
+    flash(f"You are signed in as {admin.username} again.", "success")
+    acted_on = db.scalar(select(User).where(User.username == target))
+    return redirect(url_for("admin.user_edit", user_id=acted_on.id) if acted_on and admin.can("users.manage")
+                    else url_for("public.index"))
 
 
 @bp.route("/register", methods=["GET", "POST"])
@@ -207,6 +237,7 @@ def set_password(token: str):
         if not user.active:
             flash("Your password was changed, but the account is disabled. Contact an administrator.", "warning")
             return redirect(url_for("auth.login"))
+        session.pop(IMPERSONATOR, None)
         login_user(user)
         flash("Your password is set and you are signed in.", "success")
         return redirect(url_for("account.keys"))
@@ -274,6 +305,7 @@ def sso_callback(provider: str):
     user.active = True
     user.last_login_at = utcnow()
     db.commit()
+    session.pop(IMPERSONATOR, None)
     login_user(user)
     audit(db, "login_sso", email, provider)
     db.commit()

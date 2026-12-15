@@ -6,7 +6,7 @@ The DataTiles Portal is the public front end of the [Online Delivery server](../
 - accounts with roles, e-mail-only self-registration with address verification, password reset, and optional single sign-on (Google, Microsoft Entra ID, or any OpenID Connect provider);
 - API-key requests with a written motivation, administrator review, and per-key quotas;
 - an API playground for testing keys;
-- an administration area with a performance dashboard, user CRUD, key review, request-log analysis, an audit trail, a mail outbox, and grouped settings pages.
+- an administration area with a performance dashboard, CRUD of users, roles, and API keys, retrieval of complete API keys, audited impersonation of users, request-log analysis, an audit trail, a mail outbox, and grouped settings pages.
 
 The portal is an authenticating, rate-limiting, logging reverse proxy. It forwards `GET`, `HEAD`, and `OPTIONS` requests for `/api/…`, `/maps/…`, `/openapi.json`, and `/docs` to the tile server and returns the response bodies unchanged. It never decodes, resamples, or re-encodes scientific payloads on the server side.
 
@@ -33,17 +33,30 @@ The two containers share the `/config` volume. The portal owns it; the server mo
 | `administrator` | `*` | every permission |
 | `user` | `keys.own` | request, edit, revoke, delete, and test own API keys |
 
-Individual permissions (`users.manage`, `keys.manage`, `settings.manage`, `logs.view`) are already checked separately, so further roles can be added later without changing views. On first start the portal creates the user **`admin`** with the `administrator` role. Its password is `PORTAL_ADMIN_PASSWORD` when set; otherwise a random password is written to `<state>/admin-password.txt` with mode `0600`. Change it under **My account ▸ Profile** after the first sign-in.
+These two roles are created on first start; they cannot be renamed or deleted, and `administrator` always holds `*`. Further roles can be created, edited, and deleted under **Administration ▸ Roles** by holders of `roles.manage`. A user holds the union of the permissions of their roles. Views check individual permissions:
+
+| Permission | Allows |
+|---|---|
+| `keys.own` | requesting, editing, revoking, deleting, and testing one's own API keys |
+| `users.manage` | creating, reading, updating, and deleting users, and assigning roles |
+| `users.impersonate` | acting as another user (see [Impersonation](#impersonation)) |
+| `roles.manage` | creating, editing, and deleting roles |
+| `keys.manage` | issuing keys for any user, and editing, approving, rejecting, revoking, reactivating, and deleting any key |
+| `keys.reveal` | reading and copying the complete secret of any recoverable key |
+| `settings.manage` | changing the settings pages |
+| `logs.view` | the dashboard, request log, audit trail, and mail outbox |
+
+Holders of these permissions who lack `*` can grant only what they hold: a new or edited role may contain only their own permissions, and they may assign only roles whose permissions they hold; permissions and roles they cannot grant are left unchanged. Nobody can remove their own `roles.manage` by editing or deleting a role, delete themselves, or remove their own administrator role. On first start the portal creates the user **`admin`** with the `administrator` role. Its password is `PORTAL_ADMIN_PASSWORD` when set; otherwise a random password is written to `<state>/admin-password.txt` with mode `0600`. Change it under **My account ▸ Profile** after the first sign-in.
 
 ## Registration and API keys
 
 1. A visitor enters only an e-mail address on **Request API access**. The address becomes the user name.
 2. The portal sends a single-use link valid for `auth.verification.hours` (default 24). The link embeds a fingerprint of the current password hash, so it stops working once used.
 3. Opening the link confirms the address, asks for a password (at least 12 characters), activates the account, and signs the user in.
-4. Under **My account ▸ API keys** the user names a key, states what will use it (a website, by fully qualified domain name or origin, or a mobile application, by its unique ID), and explains its purpose (at least `api.keys.min_reason` characters). The secret (`dtk_…`) is shown once; only its SHA-256 digest and a 12-character prefix are stored.
+4. Under **My account ▸ API keys** the user names a key, states what will use it (a website, by fully qualified domain name or origin, or a mobile application, by its unique ID), and explains its purpose (at least `api.keys.min_reason` characters). The secret (`dtk_…`) is shown to the user once. The gateway authenticates with its SHA-256 digest and a 12-character prefix; the secret itself is also stored encrypted, so that holders of `keys.reveal` can read it again (see [Complete keys](#complete-keys)).
 5. The key stays `pending` until an administrator approves it under **Administration ▸ API key requests**, unless `api.keys.auto_approve` is enabled. Administrators who have an e-mail address are notified of new requests (the bootstrap `admin` has none until one is set), and users are notified of decisions.
 
-Key states are `pending`, `active`, `rejected`, and `revoked`. Only `active`, unexpired keys of active users authenticate. Users can rename keys, edit the motivation of pending keys, revoke keys, and delete keys that are not active. Administrators can approve, reject, revoke, reactivate, delete, set a per-key rate limit, and set a validity period.
+Key states are `pending`, `active`, `rejected`, and `revoked`. Only `active`, unexpired keys of active users authenticate. Users can rename keys, edit the motivation of pending keys, revoke keys, and delete keys that are not active. Administrators (`keys.manage`) can approve, reject, revoke, reactivate, and delete keys; edit their name, motivation, and binding (or remove the binding); set a per-key rate limit and a validity period; and issue an already active key for any user from the user's page, optionally unbound.
 
 The registration response is identical whether or not the address already exists. An existing verified user receives a password-reset link instead.
 
@@ -62,9 +75,21 @@ Every key requested through the portal is bound to exactly one client:
 | website | `meteo.example.org` or `https://meteo.example.org[:port]` | `scheme://host[:port]` (a bare name means HTTPS; default ports dropped) | the request's `Origin` header, or else the origin of its `Referer`, equals the bound origin |
 | mobile app | an application ID such as `org.example.weather` (3–255 of `A–Z a–z 0–9 . _ : -`) | unchanged | the request's `X-App-Id` header equals the ID |
 
-Paths, queries, credentials, IP addresses, and single-label host names are rejected for websites. A request that presents an active key without a matching binding receives `403` with error `api_key_binding`; the key is not downgraded to anonymous access. The key owner, signed in to the portal, may use any of their keys regardless of binding, so the playground can test them; it has an optional **Application ID** field for app-bound keys. Administrators can change a binding under **Administration ▸ API key requests** (**Binding** and **Origin or app ID**, then **Save limits**). Keys created before bindings existed remain unbound and are accepted from any client.
+Paths, queries, credentials, IP addresses, and single-label host names are rejected for websites. A request that presents an active key without a matching binding receives `403` with error `api_key_binding`; the key is not downgraded to anonymous access. The key owner, signed in to the portal, may use any of their keys regardless of binding, so the playground can test them; it has an optional **Application ID** field for app-bound keys. Administrators can change or remove a binding under **Administration ▸ API key requests** (**Binding** and **Origin or app ID**, then **Save changes**). Keys created before bindings existed remain unbound and are accepted from any client.
 
 Bindings limit casual reuse, not determined misuse. Browsers set `Origin` and `Referer` and page scripts cannot change them, so a key copied from one website's pages is refused when another website's pages use it. Non-browser clients can send any header, so a bound key that leaks still works for them until it is revoked. Keys embedded in web pages or applications are therefore public identifiers, and their quotas, not their secrecy, bound the cost of misuse.
+
+### Complete keys
+
+Keys issued since portal 0.2.0 (by users, administrators, or the command line) are stored encrypted with Fernet (AES-128-CBC with HMAC-SHA256, from the `cryptography` package) under a key-encryption key that is separate from the session-signing key: `PORTAL_KEY_ENCRYPTION_KEY` when set, otherwise `<state>/key-encryption-key`, created on first start with mode `0600`. Wherever a key appears on the administration pages, its prefix is followed by an eye icon that shows or hides the complete key and a copy icon that copies it to the clipboard. The page does not contain the secret: each icon fetches it on demand with a CSRF-protected `POST /admin/keys/{id}/secret` (`Cache-Control: no-store`), which requires `keys.reveal` and is recorded in the audit trail as `key_revealed` with `view` or `copy`. The secret is then kept only in that page's memory, so further clicks on the same page are not recorded again. Copying writes through the asynchronous Clipboard API and falls back to a selection copy where the browser refuses it.
+
+Keys issued before 0.2.0 were stored only as digests and are marked “not recoverable”; they keep working. If the key-encryption key is lost or changed, stored secrets become unreadable in the same way, but every key still authenticates. Anyone who obtains both the database and the key-encryption key can read every recoverable key, so back them up separately and restrict access to the state volume.
+
+### Impersonation
+
+Holders of `users.impersonate` can act as another active user, much like `sudo -u`, with **Act as** on the user list or on the user's page. The portal then behaves exactly as for that user: their roles, keys, playground, and access class apply, and their own permissions, not the administrator's, govern every page. A banner names both accounts and offers **Return to my account**, which signs the administrator back in, provided their account is still active and still holds `users.impersonate` (otherwise the session ends). Signing out ends both.
+
+Restrictions: administrators without `*` can act only as users whose permissions they also hold; nobody can act as themselves, as a disabled user, or start a second impersonation without returning first; and passwords cannot be changed while acting as another user. Audit events written meanwhile name the actor as `<administrator> as <user>` and carry the administrator's numeric id; `impersonation_started` and `impersonation_ended` mark the interval. Gateway requests made from the portal pages during impersonation are logged under the impersonated user's id.
 
 ## API access policy
 
@@ -85,9 +110,10 @@ Limits are fixed one-minute windows held in process memory. They are exact only 
 The top menu groups all administration pages.
 
 - **Administration ▸ Dashboard** refreshes every 10 seconds over a window of 15 minutes to 7 days. It shows requests, requests per second, latency p50/p95/p99 (gateway total), average upstream latency, error rate, bytes sent, distinct clients, keys in use, and rate-limited requests. It plots traffic and latency series and ranks products, variables, request types, access classes, keys, client addresses, and status classes. It also reports tile-server health, readiness, version, render limits, and its Prometheus counters (process-local to whichever server worker answered). Host figures include CPU count, load average, memory, portal process RSS and uptime, disk usage of the state directory and archive root, and the request-log queue.
-- **Administration ▸ Users** and **Roles**: create, read, update, and delete users, including assigning roles, (de)activating, marking addresses verified, setting passwords, and sending invitation links. Administrators cannot delete themselves or remove their own administrator role.
-- **Administration ▸ API key requests**: review, with the user's motivation.
-- **Logs ▸ Request log**: filter by time (UTC), status or status class, request type, access class, product, variable, client address, user, minimum duration, and path; paginate; export up to 100 000 rows as CSV. **Audit trail**: sign-ins, failed sign-ins, registrations, key and user changes, and settings changes. **Mail outbox**: see above.
+- **Administration ▸ Users**: create, read, update, and delete users, including assigning roles, (de)activating, marking addresses verified, setting passwords, and sending invitation links; issue keys for a user; read and copy their complete keys; and act as the user. Administrators cannot delete themselves or remove their own administrator role.
+- **Administration ▸ Roles**: create, edit, and delete roles and their permissions, with the number of users holding each.
+- **Administration ▸ API key requests**: review, with the user's motivation; edit, reveal, copy, and delete keys.
+- **Logs ▸ Request log**: filter by time (UTC), status or status class, request type, access class, product, variable, client address, user, minimum duration, and path; paginate; export up to 100 000 rows as CSV. **Audit trail**: sign-ins, failed sign-ins, registrations, key, user, and role changes, key reveals, impersonation, and settings changes. **Mail outbox**: see above.
 - **Settings**: grouped into **Appearance** (name, tagline, footer notice, light/dark mode, 14 theme colours, font, corner radius, logo, and the map browser's default product, domain, variable, and initial extent), **Authentication & SSO**, **E-mail** (link base URL and SMTP), **API policy**, **Paths** (NetCDF archive root and the product/variable allowlist, validated and written atomically; an overview lists the domains found), and **Logging** (retention, user-agent recording, trusting `X-Forwarded-For`).
 
 The default theme follows the meteo@uniparthenope.it palette: white background, `#2a91eb` accent and top strip, `#292929` text, `#e8e8e8` borders, `#111111` footer, Roboto/Encode Sans Condensed font stack. The fonts are not bundled; browsers without them use the next font in the stack.
@@ -110,13 +136,14 @@ The portal serves a web manifest (name, theme colour, and background from the Ap
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PORTAL_STATE_DIR` | `/data/state` | SQLite database, generated secret key, initial admin password file, logo |
+| `PORTAL_STATE_DIR` | `/data/state` | SQLite database, generated secret and key-encryption keys, initial admin password file, logo |
 | `PORTAL_DATABASE_URL` | `sqlite:///<state>/portal.db` | SQLAlchemy URL |
 | `PORTAL_CONFIG_DIR` | `/config` | directory shared read-only with the tile server |
 | `PORTAL_SEED_DIR` | empty | optional directory whose `netcdf-products.json` is copied on first start |
 | `PORTAL_UPSTREAM_URL` | `http://datatiles-server:8080` | internal tile-server URL |
 | `PORTAL_UPSTREAM_TIMEOUT` | `120` | seconds to wait for the tile server |
 | `PORTAL_SECRET_KEY` | generated into `<state>/secret-key` | session and link signing key |
+| `PORTAL_KEY_ENCRYPTION_KEY` | generated into `<state>/key-encryption-key` | Fernet key (32 url-safe base64-encoded bytes) that encrypts stored API-key secrets |
 | `PORTAL_ADMIN_PASSWORD` | empty | initial password of `admin` (only on an empty database) |
 | `PORTAL_SESSION_COOKIE_SECURE` | `0` | set to `1` when served over HTTPS |
 | `PORTAL_THREADS` | `32` | Gunicorn threads of the single worker |
@@ -160,7 +187,7 @@ docker exec datatiles-portal flask --app 'datatiles_portal:create_app()' portal 
 | `portal keys` | lists keys with owner, status, and binding |
 | `portal settings-get [KEY…]` / `portal settings-set [--] KEY VALUE` | reads or validates and stores settings (secrets are masked; use `--` before a value that begins with `-`; the archive root is changed only on the Paths page, which also rewrites `runtime.json`) |
 
-The commands run in a request whose base URL is the configured link base URL, so links they write to e-mails equal those of the web interface. Audit events name `cli` as their actor. Output goes through Python logging to standard output; secrets are never stored.
+The commands run in a request whose base URL is the configured link base URL, so links they write to e-mails equal those of the web interface. Audit events name `cli` as their actor. Output goes through Python logging to standard output. `key-request` logs the secret once; like keys requested on the web, it is stored encrypted and can later be read by holders of `keys.reveal`.
 
 ## Verification
 
@@ -169,4 +196,4 @@ python -m compileall -q portal
 python -m pytest -q portal/tests
 ```
 
-The tests replace the tile server with a fake upstream. They cover bootstrap, the private initial-password file, CSRF enforcement, sign-in failures and auditing, e-mail-only registration and single-use links, non-disclosure of existing accounts, registration domain rules, password reset of disabled accounts, user CRUD and self-protection, access control of administration pages, the key lifecycle and ownership, website and application bindings (validation, normalisation, `Origin`/`Referer`/`X-App-Id` enforcement, owner testing, administrator changes), quotas, auto-approval, anonymous, UI, and key access classes, rate limiting, byte-for-byte forwarding and conditional requests, upstream failure, dashboard statistics, log filters and CSV export, theme validation and logo upload, secret handling, the Paths page, first-start configuration seeding, the addition of binding columns to older databases, the link base URL in e-mails, map-browser defaults and extent validation, the command-line user, key, review, and settings commands, and the PWA manifest, service worker, and pages. Browser behaviour (map rendering, service-worker installation) is not exercised by these tests.
+The tests replace the tile server with a fake upstream. They cover bootstrap, the private initial-password file, CSRF enforcement, sign-in failures and auditing, e-mail-only registration and single-use links, non-disclosure of existing accounts, registration domain rules, password reset of disabled accounts, user CRUD and self-protection, role CRUD (built-in role protection, granting only held permissions and roles, keeping one's own `roles.manage`), administrator key creation, editing, unbinding, and deletion, complete-key reveal (encrypted storage, `POST`-only and `no-store` responses, audit, access control, keys that are not recoverable, a different key-encryption key, and the `0600` key file), impersonation (acting with the user's permissions, the banner, audited actor names, the password-change block, return, and refusal for oneself, disabled users, nested use, and users without the permission), access control of administration pages, the key lifecycle and ownership, website and application bindings (validation, normalisation, `Origin`/`Referer`/`X-App-Id` enforcement, owner testing, administrator changes), quotas, auto-approval, anonymous, UI, and key access classes, rate limiting, byte-for-byte forwarding and conditional requests, upstream failure, dashboard statistics, log filters and CSV export, theme validation and logo upload, secret handling, the Paths page, first-start configuration seeding, the addition of binding and encrypted-secret columns to older databases, the link base URL in e-mails, map-browser defaults and extent validation, the command-line user, key, review, and settings commands, and the PWA manifest, service worker, and pages. Browser behaviour (map rendering, service-worker installation, the eye and copy buttons, and clipboard access) is not exercised by these tests.

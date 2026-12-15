@@ -34,10 +34,18 @@ PERMISSIONS = {
     "*": "every permission",
     "keys.own": "request, edit, revoke, and test own API keys",
     "users.manage": "create, read, update, and delete users",
-    "keys.manage": "approve, reject, and revoke any API key",
+    "users.impersonate": "act as another user whose permissions the actor also holds (audited)",
+    "roles.manage": "create, edit, and delete roles, granting only permissions the actor holds",
+    "keys.manage": "create, edit, approve, reject, revoke, and delete any API key",
+    "keys.reveal": "read and copy the complete secret of any recoverable API key (audited)",
     "settings.manage": "change appearance, authentication, e-mail, API policy, and paths",
     "logs.view": "view the dashboard, request logs, audit trail, and mail outbox",
 }
+
+
+#: Roles created on first start; they cannot be renamed or deleted, and
+#: ``administrator`` always keeps ``*``.
+BUILTIN_ROLES = ("administrator", "user")
 
 
 class Role(Base):
@@ -49,6 +57,10 @@ class Role(Base):
 
     def permission_set(self) -> set[str]:
         return {item for item in self.permissions.split() if item}
+
+    @property
+    def builtin(self) -> bool:
+        return self.name in BUILTIN_ROLES
 
 
 class User(UserMixin, Base):
@@ -115,6 +127,10 @@ class ApiKey(Base):
     #: unbound (keys created before bindings existed, or by an administrator).
     allowed_origin: Mapped[str | None] = mapped_column(String(255), nullable=True)
     app_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: The secret encrypted with the portal's key-encryption key (Fernet), so that
+    #: holders of ``keys.reveal`` can read it again; ``None`` for keys issued before
+    #: portal 0.2.0, which only the owner ever saw.
+    secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     user: Mapped[User] = relationship(back_populates="api_keys", foreign_keys=[user_id], lazy="joined")
 
     @property
@@ -124,6 +140,10 @@ class ApiKey(Base):
         if self.app_id:
             return f"app {self.app_id}"
         return "unbound"
+
+    @property
+    def recoverable(self) -> bool:
+        return bool(self.secret_encrypted)
 
     def usable(self, now: datetime | None = None) -> bool:
         now = now or utcnow()

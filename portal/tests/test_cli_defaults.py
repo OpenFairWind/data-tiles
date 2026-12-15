@@ -97,4 +97,4 @@ def test_binding_columns_are_added_to_older_databases(tmp_path):
                 "ADMIN_PASSWORD": ADMIN_PASSWORD})
     with sqlite3.connect(database) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(api_keys)")}
-    assert {"allowed_origin", "app_id"} <= columns
+    assert {"allowed_origin", "app_id", "secret_encrypted"} <= columns

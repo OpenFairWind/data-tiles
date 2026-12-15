@@ -3,7 +3,7 @@
  * Plugin Name:       DataTiles Weather Explorer
  * Plugin URI:        https://github.com/raffmont/data-tiles/tree/main/plugins/wordpress
  * Description:       Interactive, Windy-style weather maps rendered entirely in the visitor's browser from DataTiles DNT1 numeric tiles. The DataTiles server delivers numeric arrays only; no image tile is requested.
- * Version:           0.1.0
+ * Version:           0.4.9
  * Requires at least: 7.0
  * Requires PHP:      8.1
  * Author:            DataTiles contributors
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-const VERSION     = '0.1.0';
+const VERSION     = '0.4.9';
 const OPTION      = 'datatiles_weather_settings';
 const TEXT_DOMAIN = 'datatiles-weather';
 const MODULE_ID   = '@datatiles/weather-explorer';
@@ -43,6 +43,7 @@ require_once __DIR__ . '/includes/settings.php';
 require_once __DIR__ . '/includes/render.php';
 require_once __DIR__ . '/includes/stations.php';
 require_once __DIR__ . '/includes/relay.php';
+require_once __DIR__ . '/includes/demo.php';
 
 add_action( 'init', __NAMESPACE__ . '\register_assets', 5 );
 add_action( 'init', __NAMESPACE__ . '\register_block' );
@@ -54,6 +55,7 @@ add_filter( 'rest_pre_serve_request', __NAMESPACE__ . '\relay_serve', 10, 3 );
 add_action( 'datatiles_weather_refresh_observations', __NAMESPACE__ . '\refresh_observations', 10, 2 );
 add_action( 'admin_menu', __NAMESPACE__ . '\add_settings_page' );
 add_action( 'admin_init', __NAMESPACE__ . '\add_privacy_policy_content' );
+add_action( 'admin_post_' . DEMO_ACTION, __NAMESPACE__ . '\handle_create_demo' );
 add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), __NAMESPACE__ . '\action_links' );
 
 /**

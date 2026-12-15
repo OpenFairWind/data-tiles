@@ -224,6 +224,41 @@ function register_settings(): void {
  * @param mixed $input Submitted values.
  * @return array<string,mixed>
  */
+/**
+ * A DataTiles server base URL: absolute http(s), a host name or IP address,
+ * any port (servers often listen on ports such as 8300), an optional path, and
+ * no credentials, query or fragment. wp_http_validate_url() is not used: it
+ * admits only ports 80, 443 and 8080, which suits requests made by WordPress
+ * itself, whereas without the relay the browser contacts this server.
+ *
+ * @param string $url Input.
+ * @return string|null Normalised URL without trailing slash, or null if invalid.
+ */
+function clean_server_url( string $url ): ?string {
+	$url   = trim( $url );
+	$parts = wp_parse_url( $url );
+	if ( ! is_array( $parts ) || ! isset( $parts['scheme'], $parts['host'] ) || ! in_array( strtolower( $parts['scheme'] ), array( 'http', 'https' ), true ) ) {
+		return null;
+	}
+	if ( isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['query'] ) || isset( $parts['fragment'] ) || preg_match( '/[\s<>"\'`\\\\]/', $url ) ) {
+		return null;
+	}
+	$host = strtolower( $parts['host'] );
+	$ipv6 = str_starts_with( $host, '[' ) && filter_var( trim( $host, '[]' ), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 );
+	if ( ! $ipv6 && ! filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) && ! preg_match( '/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/', $host ) ) {
+		return null;
+	}
+	if ( isset( $parts['port'] ) && ( $parts['port'] < 1 || $parts['port'] > 65535 ) ) {
+		return null;
+	}
+	$path = $parts['path'] ?? '';
+	if ( '' !== $path && ! preg_match( '#^(/[A-Za-z0-9._~%!$&()*+,;=:@-]*)+$#', $path ) ) {
+		return null;
+	}
+	$port = isset( $parts['port'] ) ? ':' . $parts['port'] : '';
+	return strtolower( $parts['scheme'] ) . '://' . $host . $port . rtrim( $path, '/' );
+}
+
 function sanitize_settings( $input ): array {
 	$input    = is_array( $input ) ? wp_unslash( $input ) : array();
 	$previous = get_settings();
@@ -232,8 +267,8 @@ function sanitize_settings( $input ): array {
 	$server = trim( (string) ( $input['server_url'] ?? '' ) );
 	if ( '' === $server ) {
 		$out['server_url'] = '';
-	} elseif ( preg_match( '#^https?://#i', $server ) && wp_http_validate_url( $server ) ) {
-		$out['server_url'] = untrailingslashit( esc_url_raw( $server, array( 'http', 'https' ) ) );
+	} elseif ( null !== clean_server_url( $server ) ) {
+		$out['server_url'] = clean_server_url( $server );
 	} else {
 		add_settings_error( OPTION, 'server_url', __( 'The DataTiles server URL must be an absolute http(s) URL.', 'datatiles-weather' ) );
 		$out['server_url'] = $previous['server_url'];
@@ -593,6 +628,7 @@ function render_settings_page(): void {
 			<textarea class="large-text code" rows="10" name="<?php echo esc_attr( $name( 'catalogue_json' ) ); ?>"><?php echo esc_textarea( $s['catalogue_json'] ); ?></textarea>
 			<?php submit_button(); ?>
 		</form>
+		<?php render_demo_section( $s ); ?>
 		<p><strong><?php esc_html_e( 'Uncertified numerical model output. Not for navigation.', 'datatiles-weather' ); ?></strong></p>
 	</div>
 	<?php

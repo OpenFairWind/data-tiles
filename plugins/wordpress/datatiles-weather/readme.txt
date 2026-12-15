@@ -4,7 +4,7 @@ Tags: weather, wind, forecast, map, scientific data
 Requires at least: 7.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.1.0
+Stable tag: 0.4.9
 License: Apache-2.0
 License URI: https://www.apache.org/licenses/LICENSE-2.0
 
@@ -35,7 +35,8 @@ The DataTiles server (without the relay) and basemap provider receive the visito
 
 1. Upload the `datatiles-weather` folder to `wp-content/plugins/` and activate it.
 2. Open Settings → DataTiles Weather and enter the DataTiles server URL. The server must be version 1.3 or later, serve direct NetCDF products, and allow this site's origin in `DATATILES_CORS_ORIGINS`. An HTTPS site needs an HTTPS DataTiles server, unless "Relay through this site" is enabled; with the relay, the server must be reachable from the WordPress host and needs no CORS setting.
-3. Insert the "DataTiles Weather Map" block, or the shortcode `[datatiles_weather layer="wind" lat="40.8" lon="14.25" zoom="6" height="620"]`.
+3. Optionally, under Settings → DataTiles Weather → Demo page, create a page with the default demonstrator (as a draft or published).
+4. Insert the "DataTiles Weather Map" block, or the shortcode `[datatiles_weather layer="wind" lat="40.8" lon="14.25" zoom="6" height="620"]`.
 
 == Frequently Asked Questions ==
 
@@ -61,6 +62,19 @@ Not yet. The overlay uses the portal's public snapshots, which cover at most the
 
 == Changelog ==
 
+= 0.4.9 =
+* Optional weather-station observations (real time or matched to the forecast timeline), relayed and cached by this site.
+* Optional "Relay through this site" for DataTiles requests, for HTTP-only or non-public servers behind an HTTPS site; the API key then stays on the server.
+* The DataTiles server URL may use any port (for example :8300); previously only ports 80, 443 and 8080 were accepted.
+* Every browser module is loaded with a versioned URL, so an update cannot mix new and cached files.
+* A demo page with the default demonstrator can be created from the settings page.
+* Maps aligned wide or full now span the theme's full width instead of being shifted sideways.
+
 = 0.1.0 =
 * Initial release.
 * Optional DataTiles Portal API key, sent in the X-API-Key header; request it for the site's origin, because visitors can read it.
+
+== Upgrade Notice ==
+
+= 0.4.9 =
+Adds weather stations, an optional relay and a demo page, accepts server URLs with any port, and fixes full-width maps.
