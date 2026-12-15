@@ -4,7 +4,7 @@ Tags: weather, wind, forecast, map, scientific data
 Requires at least: 7.0
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.2.0
+Stable tag: 0.4.9
 License: Apache-2.0
 License URI: https://www.apache.org/licenses/LICENSE-2.0
 
@@ -62,7 +62,7 @@ Not yet. The overlay uses the portal's public snapshots, which cover at most the
 
 == Changelog ==
 
-= 0.2.0 =
+= 0.4.9 =
 * Optional weather-station observations (real time or matched to the forecast timeline), relayed and cached by this site.
 * Optional "Relay through this site" for DataTiles requests, for HTTP-only or non-public servers behind an HTTPS site; the API key then stays on the server.
 * The DataTiles server URL may use any port (for example :8300); previously only ports 80, 443 and 8080 were accepted.
@@ -76,5 +76,5 @@ Not yet. The overlay uses the portal's public snapshots, which cover at most the
 
 == Upgrade Notice ==
 
-= 0.2.0 =
+= 0.4.9 =
 Adds weather stations, an optional relay and a demo page, accepts server URLs with any port, and fixes full-width maps.

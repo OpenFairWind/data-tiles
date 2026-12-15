@@ -3,7 +3,7 @@
  * Plugin Name:       DataTiles Weather Explorer
  * Plugin URI:        https://github.com/raffmont/data-tiles/tree/main/plugins/wordpress
  * Description:       Interactive, Windy-style weather maps rendered entirely in the visitor's browser from DataTiles DNT1 numeric tiles. The DataTiles server delivers numeric arrays only; no image tile is requested.
- * Version:           0.2.0
+ * Version:           0.4.9
  * Requires at least: 7.0
  * Requires PHP:      8.1
  * Author:            DataTiles contributors
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-const VERSION     = '0.2.0';
+const VERSION     = '0.4.9';
 const OPTION      = 'datatiles_weather_settings';
 const TEXT_DOMAIN = 'datatiles-weather';
 const MODULE_ID   = '@datatiles/weather-explorer';
