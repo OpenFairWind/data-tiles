@@ -314,3 +314,45 @@ def test_optional_relay_forwards_only_allowlisted_requests_unchanged(tmp_path):
     assert report["served"] is True and report["body_hex"] == "444e54310001", "bytes are passed on unchanged"
     assert report["foreign_route_served"] is False
     assert report["config"] == {"serverUrl": "https://site.test/wp-json/datatiles-weather/v1/relay", "apiKey": "", "relay": True}
+
+
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_server_url_accepts_any_port_and_rejects_unsafe_forms(tmp_path):
+    report = run_harness(tmp_path, {"server_url": "http://dt.example:8300"}, "relay")
+    assert report["urls"] == {
+        "http://193.205.230.6:8300/": "http://193.205.230.6:8300",
+        "HTTPS://Data.Example.org/tiles/": "https://data.example.org/tiles",
+        "http://[::1]:8300": "http://[::1]:8300",
+        "javascript:alert(1)": None,
+        "http://u:p@h.example": None,
+        "http://h.example/?x=1": None,
+        "ftp://h.example": None,
+        "http://h.example:99999": None,
+        'http://h.example/a"b': None,
+    }
+    assert report["saved"] == {"server_url": "http://193.205.230.6:8300", "relay": True, "errors": []}, \
+        "a server on a non-standard port is saved without error (wp_http_validate_url admits only 80, 443, 8080)"
+
+
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_demo_page_holds_the_default_demonstrator(tmp_path):
+    report = run_harness(tmp_path, {"server_url": "https://dt.example", "center_lat": 40.8, "center_lon": 14.25, "zoom": 6}, "demo")
+    names = [name for name, _ in report["blocks"]]
+    assert names[:2] == ["paragraph", "datatiles/weather-map"]
+    assert report["blocks"][1][1] == {"layer": "wind", "height": "75vh", "align": "full"}
+    assert {"heading", "list", "list-item"} <= set(names)
+    assert report["config"] == {"initialLayer": "wind", "center": [40.8, 14.25], "zoom": 6}, "the view follows the site settings"
+    assert report["height"], "the demonstrator fills 75% of the window height"
+    assert "must not be used for navigation" in report["content"]
+    assert "<script" not in report["content"]
+
+
+def test_demo_page_creation_is_restricted_and_kept_on_uninstall():
+    demo = (PLUGIN / "includes/demo.php").read_text(encoding="utf-8")
+    assert "current_user_can( 'manage_options' )" in demo and "current_user_can( 'publish_pages' )" in demo
+    assert "check_admin_referer( DEMO_ACTION )" in demo and "wp_nonce_field( DEMO_ACTION )" in demo
+    assert "'draft'" in demo and "wp_safe_redirect" in demo
+    uninstall = (PLUGIN / "uninstall.php").read_text(encoding="utf-8")
+    assert "delete_option( 'datatiles_weather_demo_page' )" in uninstall and "wp_delete_post" not in uninstall
+    css = (PLUGIN / "assets/css/weather.css").read_text(encoding="utf-8")
+    assert re.search(r"\.dtw\.alignwide,\s*\.dtw\.alignfull\s*\{\s*width:\s*auto;", css), "aligned maps take the theme's width"

@@ -132,6 +132,16 @@ if ( 'shortcode' === $scenario ) {
 } elseif ( 'assets' === $scenario ) {
 	DataTiles\Weather\register_assets();
 	$report['modules'] = $GLOBALS['dtw_modules'];
+} elseif ( 'demo' === $scenario ) {
+	$content = DataTiles\Weather\demo_page_content();
+	$report['content'] = $content;
+	preg_match_all( '/<!-- wp:([a-z\/-]+)( (\{.*?\}))? \/?-->/', $content, $m, PREG_SET_ORDER );
+	$report['blocks'] = array_map( static fn( $x ) => array( $x[1], isset( $x[3] ) ? json_decode( $x[3], true ) : null ), $m );
+	$html = DataTiles\Weather\render_block( array_diff_key( $report['blocks'][1][1], array( 'align' => 1 ) ) );
+	preg_match( '/data-dtw-config="([^"]*)"/', $html, $c );
+	$cfg = json_decode( html_entity_decode( $c[1], ENT_QUOTES, 'UTF-8' ), true );
+	$report['config'] = array( 'initialLayer' => $cfg['initialLayer'], 'center' => $cfg['center'], 'zoom' => $cfg['zoom'] );
+	$report['height'] = str_contains( html_entity_decode( $html ), '--dtw-height:75dvh' );
 } elseif ( 'relay' === $scenario ) {
 	$ns = '/datatiles-weather/v1/relay/api/netcdf';
 	$report['targets'] = array();
@@ -165,6 +175,12 @@ if ( 'shortcode' === $scenario ) {
 	preg_match( '/data-dtw-config="([^"]*)"/', $html, $m );
 	$cfg = json_decode( html_entity_decode( $m[1], ENT_QUOTES, 'UTF-8' ), true );
 	$report['config'] = array( 'serverUrl' => $cfg['serverUrl'], 'apiKey' => $cfg['apiKey'], 'relay' => $cfg['relay'] );
+	$report['urls'] = array();
+	foreach ( array( 'http://193.205.230.6:8300/', 'HTTPS://Data.Example.org/tiles/', 'http://[::1]:8300', 'javascript:alert(1)', 'http://u:p@h.example', 'http://h.example/?x=1', 'ftp://h.example', 'http://h.example:99999', 'http://h.example/a"b' ) as $u ) {
+		$report['urls'][ $u ] = DataTiles\Weather\clean_server_url( $u );
+	}
+	$saved = DataTiles\Weather\sanitize_settings( array( 'server_url' => 'http://193.205.230.6:8300', 'relay' => '1' ) );
+	$report['saved'] = array( 'server_url' => $saved['server_url'], 'relay' => $saved['relay'], 'errors' => $GLOBALS['dtw_settings_errors'] ?? array() );
 } elseif ( 'stations' === $scenario ) {
 	$snapshot = static fn( string $uuid, float $lat, ?float $temp ) => json_encode( array( 'changed' => true, 'snapshot' => array(
 		'instrument_uuid' => $uuid, 'station_name' => "<b>$uuid</b>", 'last_timestamp' => '2026-12-04T10:00:00Z', 'window' => 'hour',
