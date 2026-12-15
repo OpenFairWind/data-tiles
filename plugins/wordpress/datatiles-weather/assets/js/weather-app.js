@@ -1311,7 +1311,9 @@ export class WeatherExplorer {
       h("h3", {}, layer.quantity || layer.label),
       h("h4", {}, t("source")),
       dl([
-        ["Server", this.cfg.serverUrl || location.origin],
+        ["Server", this.cfg.relay
+          ? `${this.cfg.serverUrl} — relayed by this WordPress site to its configured DataTiles server; responses are passed on unchanged`
+          : this.cfg.serverUrl || location.origin],
         ["Endpoint", ENDPOINT],
         ["Model", `${model.label} (${layer.product}); domains ${model.domains.map((d) => d.id).join(", ")}`],
         ["Shown at centre", this.state.shownDomain || "—"],
@@ -1385,6 +1387,7 @@ export function normaliseConfig(c = {}) {
   return {
     serverUrl: String(c.serverUrl ?? "").replace(/\/+$/, ""),
     apiKey: typeof c.apiKey === "string" ? c.apiKey.trim() : "",
+    relay: c.relay === true,
     title: c.title || "DataTiles Weather",
     layers: Array.isArray(c.layers) ? c.layers : [],
     models: Array.isArray(c.models) ? c.models : [],

@@ -288,3 +288,29 @@ def test_browser_never_contacts_the_sensor_network_directly():
     js = "".join(p.read_text(encoding="utf-8") for p in sorted((PLUGIN / "assets/js").glob("*.js")))
     assert "network.meteo.uniparthenope.it" not in js and "/api/public/station" not in js
     assert 'credentials: "omit"' in (PLUGIN / "assets/js/weather-stations.js").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(PHP is None, reason="PHP is not installed")
+def test_optional_relay_forwards_only_allowlisted_requests_unchanged(tmp_path):
+    settings = {"server_url": "http://dt.example:8300", "api_key": "dtk_abcdefghijklmnopqrstuv"}
+    report = run_harness(tmp_path, settings, "relay")
+    discovery, frames, bad_date, tile, bad_variable, maps, traversal = report["targets"]
+    assert discovery == {"path": "", "query": [], "accept": "application/json"}
+    assert frames["query"] == {"date": "20261215"}, "unknown query parameters are not forwarded"
+    assert tile == {"path": "/wrf5/d01/20261215Z1200/tiles/5/17/12", "query": {"variable": "T2C"},
+                    "accept": "application/vnd.datatiles.dnt1"}
+    assert bad_date is bad_variable is maps is traversal is None, "image tiles and other paths are never relayed"
+    headers = report["headers"]
+    assert headers["content-type"] == "application/octet-stream", "markup is never served from the site origin"
+    assert "set-cookie" not in headers and "content-length" not in headers
+    assert headers["datatiles-algorithm"] == "nn Injected: 1", "header injection is neutralised"
+    assert headers["x-content-type-options"] == "nosniff" and "sandbox" in headers["content-security-policy"]
+    assert report["disabled"] == 404 and report["rejected"] == 404
+    (upstream,) = report["upstream"]
+    assert upstream["url"] == "http://dt.example:8300/api/netcdf/wrf5/d01/20261215Z1200/tiles/5/17/12?variable=T2C"
+    assert upstream["headers"]["X-API-Key"] == settings["api_key"], "the key is added on the server"
+    assert upstream["headers"]["Origin"] == "https://site.test" and upstream["headers"]["If-None-Match"] == '"abc"'
+    assert report["response"]["headers"]["datatiles-source-crs"] == "EPSG:4326"
+    assert report["served"] is True and report["body_hex"] == "444e54310001", "bytes are passed on unchanged"
+    assert report["foreign_route_served"] is False
+    assert report["config"] == {"serverUrl": "https://site.test/wp-json/datatiles-weather/v1/relay", "apiKey": "", "relay": True}

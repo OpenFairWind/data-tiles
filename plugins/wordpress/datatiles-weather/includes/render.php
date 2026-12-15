@@ -79,13 +79,16 @@ function build_config( array $a ): array {
 		$look['accent'] = clean_color( $a['accent'] );
 	}
 	$cat = catalogue();
+	$relay    = ! empty( $s['relay'] ) && '' !== $s['server_url'];
 	$st_attr  = $a['stations'] ?? '';
 	$st_on    = (bool) $s['stations_enabled'] && '' !== $s['stations_url'] && 'off' !== $st_attr;
 	$st_mode  = in_array( $st_attr, STATION_MODES, true ) ? $st_attr : $s['stations_mode'];
 
 	return array(
-		'serverUrl'    => $s['server_url'],
-		'apiKey'       => $s['api_key'],
+		// With the relay, the browser addresses this site and the key stays on the server.
+		'serverUrl'    => $relay ? relay_base_url() : $s['server_url'],
+		'apiKey'       => $relay ? '' : $s['api_key'],
+		'relay'        => $relay,
 		'title'        => '' !== $title ? $title : $s['title'],
 		'layers'       => $cat['layers'],
 		'models'       => $cat['models'],

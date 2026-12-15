@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
-  availableLayers, colorizeField, compilePalette, convert, domainsFor, framesFor, isolineSegments, legendTicks,
+  apiUrl, availableLayers, colorizeField, compilePalette, convert, domainsFor, framesFor, isolineSegments, legendTicks,
   lonLatToWorld, maskOutsideRange, nearestFrame, parseFrameTime, physicalField, tileUrl, timelineDays, unitOptions, vectorMagnitude,
   windFromDirection, worldToLonLat, worldToTilePixel,
 } from "../datatiles-weather/assets/js/weather-core.js";
@@ -112,4 +112,14 @@ test("vendored decoder reads a Python-encoded DNT1 tile", { skip: !process.env.D
     if (v === null) assert.ok(Number.isNaN(field.data[i]), `cell ${i} is nodata`);
     else assert.ok(Math.abs(field.data[i] - v) < 1e-4, `cell ${i}`);
   });
+});
+
+test("relay URLs work with pretty and plain WordPress permalinks", () => {
+  const q = { product: "wrf5", domain: "d01", time: "20261215Z1200", variable: "T2C", z: 5, x: 17, y: 12 };
+  assert.equal(tileUrl("https://site.test/wp-json/datatiles-weather/v1/relay", q),
+    "https://site.test/wp-json/datatiles-weather/v1/relay/api/netcdf/wrf5/d01/20261215Z1200/tiles/5/17/12?variable=T2C");
+  assert.equal(tileUrl("https://site.test/index.php?rest_route=/datatiles-weather/v1/relay", q),
+    "https://site.test/index.php?rest_route=/datatiles-weather/v1/relay/api/netcdf/wrf5/d01/20261215Z1200/tiles/5/17/12&variable=T2C");
+  assert.equal(apiUrl("https://dt.example/", "/api/netcdf/wrf5/d01/frames", { date: undefined }), "https://dt.example/api/netcdf/wrf5/d01/frames");
+  assert.equal(apiUrl("https://dt.example", "/api/netcdf/wrf5/d01/frames", { date: "20261215" }), "https://dt.example/api/netcdf/wrf5/d01/frames?date=20261215");
 });

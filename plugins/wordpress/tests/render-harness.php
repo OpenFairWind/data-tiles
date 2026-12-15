@@ -70,6 +70,32 @@ function wp_register_script_module( $id, $src, $deps = array(), $ver = false ) {
 function esc_url_raw( $u ) { return filter_var( (string) $u, FILTER_SANITIZE_URL ); }
 function add_settings_error( ...$a ) { $GLOBALS['dtw_settings_errors'][] = $a[1]; }
 if ( ! function_exists( 'untrailingslashit' ) ) { function untrailingslashit( $s ) { return rtrim( (string) $s, '/\\' ); } }
+function home_url( $p = '' ) { return 'https://site.test' . $p; }
+function wp_parse_url( $u, $c = -1 ) { return parse_url( $u, $c ); }
+function wp_remote_retrieve_headers( $r ) { return $r['headers'] ?? array(); }
+function wp_remote_get( $url, $args = array() ) {
+	$GLOBALS['dtw_remote'][] = array( 'url' => $url, 'headers' => $args['headers'] ?? array() );
+	return $GLOBALS['dtw_remote_response'] ?? array( 'code' => 404, 'body' => '', 'headers' => array() );
+}
+class WP_REST_Server { const READABLE = 'GET'; }
+class WP_REST_Response {
+	public $headers = array();
+	public function __construct( public $data = null, public $status = 200 ) {}
+	public function header( $k, $v ) { $this->headers[ $k ] = $v; }
+	public function get_data() { return $this->data; }
+}
+class DTW_Request implements ArrayAccess {
+	public function __construct( public string $route, public array $params = array(), public array $query = array(), public array $hdrs = array(), public string $method = 'GET' ) {}
+	public function offsetExists( $k ): bool { return isset( $this->params[ $k ] ); }
+	public function offsetGet( $k ): mixed { return $this->params[ $k ] ?? null; }
+	public function offsetSet( $k, $v ): void {}
+	public function offsetUnset( $k ): void {}
+	public function get_query_params() { return $this->query; }
+	public function get_param( $k ) { return $this->query[ $k ] ?? null; }
+	public function get_header( $k ) { return $this->hdrs[ $k ] ?? null; }
+	public function get_route() { return $this->route; }
+	public function get_method() { return $this->method; }
+}
 class WP_Error { public function __construct( ...$a ) { $this->args = $a; } public $args; }
 
 require dirname( __DIR__ ) . '/datatiles-weather/datatiles-weather.php';
@@ -106,6 +132,39 @@ if ( 'shortcode' === $scenario ) {
 } elseif ( 'assets' === $scenario ) {
 	DataTiles\Weather\register_assets();
 	$report['modules'] = $GLOBALS['dtw_modules'];
+} elseif ( 'relay' === $scenario ) {
+	$ns = '/datatiles-weather/v1/relay/api/netcdf';
+	$report['targets'] = array();
+	foreach ( array(
+		array( '', array() ),
+		array( '/wrf5/d01/frames', array( 'date' => '20261215', 'x' => 'y' ) ),
+		array( '/wrf5/d01/frames', array( 'date' => '2026-12-15' ) ),
+		array( '/wrf5/d01/20261215Z1200/tiles/5/17/12', array( 'variable' => 'T2C', 'extra' => '1' ) ),
+		array( '/wrf5/d01/20261215Z1200/tiles/5/17/12', array( 'variable' => '../x' ) ),
+		array( '/wrf5/d01/20261215Z1200/maps/5/17/12', array( 'variable' => 'T2C' ) ),
+		array( '/../../etc/passwd', array() ),
+	) as $case ) {
+		$report['targets'][] = DataTiles\Weather\relay_target( $case[0], $case[1] );
+	}
+	$report['headers'] = DataTiles\Weather\relay_headers( array( 'Content-Type' => 'text/html', 'Set-Cookie' => 'a=b', 'ETag' => '"x"', 'DataTiles-Algorithm' => "nn\r\nInjected: 1", 'Content-Length' => '9' ) );
+	$GLOBALS['dtw_remote_response'] = array( 'code' => 200, 'body' => "DNT1\x00\x01", 'headers' => array( 'content-type' => 'application/vnd.datatiles.dnt1', 'datatiles-source-crs' => 'EPSG:4326' ) );
+	$path = '/wrf5/d01/20261215Z1200/tiles/5/17/12';
+	$req  = new DTW_Request( $ns . $path, array( 'path' => $path ), array( 'variable' => 'T2C' ), array( 'if_none_match' => '"abc"' ) );
+	$report['disabled'] = DataTiles\Weather\relay_request( $req )->args[2]['status'];
+	$GLOBALS['dtw_options']['datatiles_weather_settings']['relay'] = true;
+	$res = DataTiles\Weather\relay_request( $req );
+	$report['response'] = array( 'status' => $res->status, 'headers' => $res->headers );
+	$report['upstream'] = $GLOBALS['dtw_remote'];
+	ob_start();
+	$report['served']    = DataTiles\Weather\relay_serve( false, $res, $req );
+	$report['body_hex']  = bin2hex( ob_get_clean() );
+	$other = new WP_REST_Response( array( '__dtw_relay_body' => 'x' ) );
+	$report['foreign_route_served'] = DataTiles\Weather\relay_serve( false, $other, new DTW_Request( '/wp/v2/posts' ) );
+	$report['rejected'] = DataTiles\Weather\relay_request( new DTW_Request( $ns . '/a/b/c', array( 'path' => '/a/b/c' ) ) )->args[2]['status'];
+	$html = render_shortcode( array() );
+	preg_match( '/data-dtw-config="([^"]*)"/', $html, $m );
+	$cfg = json_decode( html_entity_decode( $m[1], ENT_QUOTES, 'UTF-8' ), true );
+	$report['config'] = array( 'serverUrl' => $cfg['serverUrl'], 'apiKey' => $cfg['apiKey'], 'relay' => $cfg['relay'] );
 } elseif ( 'stations' === $scenario ) {
 	$snapshot = static fn( string $uuid, float $lat, ?float $temp ) => json_encode( array( 'changed' => true, 'snapshot' => array(
 		'instrument_uuid' => $uuid, 'station_name' => "<b>$uuid</b>", 'last_timestamp' => '2026-12-04T10:00:00Z', 'window' => 'hour',

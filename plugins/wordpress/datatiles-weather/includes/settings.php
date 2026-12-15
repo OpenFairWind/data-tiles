@@ -21,6 +21,7 @@ function default_settings(): array {
 	return array(
 		'server_url'          => '',
 		'api_key'             => '',
+		'relay'               => false,
 		'title'               => 'DataTiles Weather',
 		'default_layer'       => 'wind',
 		'default_domain'      => '',
@@ -248,6 +249,8 @@ function sanitize_settings( $input ): array {
 		$out['api_key'] = $previous['api_key'];
 	}
 
+	$out['relay'] = ! empty( $input['relay'] );
+
 	$out['title']          = clean_text( $input['title'] ?? $out['title'] );
 	$out['default_layer']  = preg_match( TOKEN_PATTERN, (string) ( $input['default_layer'] ?? '' ) ) ? (string) $input['default_layer'] : 'wind';
 	$domain                = trim( (string) ( $input['default_domain'] ?? '' ) );
@@ -357,13 +360,13 @@ function render_settings_page(): void {
 	}
 	$s    = get_settings();
 	$name = static fn( string $key ): string => OPTION . '[' . $key . ']';
-	$mixed_content = '' !== $s['server_url'] && str_starts_with( $s['server_url'], 'http://' ) && is_ssl();
+	$mixed_content = '' !== $s['server_url'] && str_starts_with( $s['server_url'], 'http://' ) && is_ssl() && empty( $s['relay'] );
 	?>
 	<div class="wrap">
 		<h1><?php esc_html_e( 'DataTiles Weather Explorer', 'datatiles-weather' ); ?></h1>
 		<p><?php esc_html_e( 'Maps are rendered in visitors\' browsers from numeric DNT1 tiles of a DataTiles server (version 1.3 or later with direct NetCDF delivery). The server is never asked for image tiles. Insert a map with the “DataTiles Weather Map” block or the [datatiles_weather] shortcode.', 'datatiles-weather' ); ?></p>
 		<?php if ( $mixed_content ) : ?>
-			<div class="notice notice-warning inline"><p><?php esc_html_e( 'This site uses HTTPS but the DataTiles server URL uses HTTP: browsers will block its tiles as mixed content. Serve the DataTiles server over HTTPS.', 'datatiles-weather' ); ?></p></div>
+			<div class="notice notice-warning inline"><p><?php esc_html_e( 'This site uses HTTPS but the DataTiles server URL uses HTTP: browsers will block its tiles as mixed content. Serve the DataTiles server over HTTPS, or enable “Relay through this site” below.', 'datatiles-weather' ); ?></p></div>
 		<?php endif; ?>
 		<form method="post" action="options.php">
 			<?php settings_fields( 'datatiles_weather' ); ?>
@@ -377,7 +380,12 @@ function render_settings_page(): void {
 				<tr>
 					<th scope="row"><label for="dtw-key"><?php esc_html_e( 'API key', 'datatiles-weather' ); ?></label></th>
 					<td><input id="dtw-key" class="regular-text code" type="text" autocomplete="off" spellcheck="false" name="<?php echo esc_attr( $name( 'api_key' ) ); ?>" value="<?php echo esc_attr( $s['api_key'] ); ?>" placeholder="dtk_…">
-					<p class="description"><?php esc_html_e( 'Optional key issued by a DataTiles Portal, sent in the X-API-Key header of every request. Visitors\' browsers receive it, so request it for this site\'s origin: the portal refuses it on other sites. Leave empty for anonymous access.', 'datatiles-weather' ); ?></p></td>
+					<p class="description"><?php esc_html_e( 'Optional key issued by a DataTiles Portal, sent in the X-API-Key header of every request. Request it for this site\'s origin: the portal refuses it on other sites. Without the relay, visitors\' browsers receive it; with the relay it stays on this server. Leave empty for anonymous access.', 'datatiles-weather' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( 'Relay through this site', 'datatiles-weather' ); ?></th>
+					<td><label><input type="checkbox" name="<?php echo esc_attr( $name( 'relay' ) ); ?>" value="1" <?php checked( $s['relay'] ); ?>> <?php esc_html_e( 'Browsers request data from this site, which forwards the requests to the DataTiles server', 'datatiles-weather' ); ?></label>
+					<p class="description"><?php esc_html_e( 'Use it when the DataTiles server is HTTP-only while this site uses HTTPS, when the server is not reachable from the Internet, or to keep the API key off public pages. Only discovery, frame listings and numeric tiles are forwarded, unchanged. Every tile then passes through this server, which adds load and latency; a page cache or CDN in front of the REST API reduces both. The server\'s DATATILES_CORS_ORIGINS setting is not needed.', 'datatiles-weather' ); ?></p></td>
 				</tr>
 				<tr>
 					<th scope="row"><label for="dtw-domain"><?php esc_html_e( 'Default model domain', 'datatiles-weather' ); ?></label></th>
