@@ -18,6 +18,9 @@ services:
       PORTAL_SESSION_COOKIE_SECURE: "${PORTAL_SESSION_COOKIE_SECURE:-0}"
       # Optional; when empty a random password is written to /data/state/admin-password.txt.
       PORTAL_ADMIN_PASSWORD: "${PORTAL_ADMIN_PASSWORD:-}"
+      # Optional Fernet key for stored API-key secrets; when empty one is generated
+      # into /data/state/key-encryption-key.
+      PORTAL_KEY_ENCRYPTION_KEY: "${PORTAL_KEY_ENCRYPTION_KEY:-}"
     volumes:
       - portal-state:/data/state
       - portal-config:/config

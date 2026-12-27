@@ -14,7 +14,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
-from flask import abort, current_app, g, request
+from cryptography.fernet import Fernet, InvalidToken
+from flask import abort, current_app, g, request, session
 from flask_login import current_user
 from PIL import Image, UnidentifiedImageError
 
@@ -53,11 +54,33 @@ def safe_next(value: str | None) -> str | None:
     return None
 
 
+# --------------------------------------------------------------------------- impersonation
+IMPERSONATOR = "impersonator"
+
+
+def impersonator() -> dict | None:
+    """``{"id", "username"}`` of the administrator acting as the signed-in user, or ``None``."""
+    try:
+        value = session.get(IMPERSONATOR)
+    except RuntimeError:  # outside a request
+        return None
+    return value if isinstance(value, dict) and current_user and current_user.is_authenticated else None
+
+
 # --------------------------------------------------------------------------- audit
 def audit(db, action: str, target: str = "", detail: str = "") -> None:
+    """Record an event; during impersonation the actor reads ``<administrator> as <user>``.
+
+    ``actor_id`` is always the real person: the impersonating administrator when there is one.
+    """
     actor = current_user if current_user and current_user.is_authenticated else None
-    db.add(AuditEvent(actor_id=actor.id if actor else None, actor=actor.username if actor else g.get("audit_actor", ""),
-                      action=action, target=target[:320], detail=detail[:4000], client_ip=client_ip(db)))
+    name = actor.username if actor else g.get("audit_actor", "")
+    actor_id = actor.id if actor else None
+    real = impersonator()
+    if real:
+        name, actor_id = f"{real['username']} as {name}", real["id"]
+    db.add(AuditEvent(actor_id=actor_id, actor=name[:320], action=action, target=target[:320], detail=detail[:4000],
+                      client_ip=client_ip(db)))
 
 
 # --------------------------------------------------------------------------- API keys
@@ -116,13 +139,56 @@ def request_origin() -> str | None:
 
 
 def new_api_key() -> tuple[str, str, str]:
-    """Return ``(secret, prefix, sha256)``; only the prefix and digest are stored."""
+    """Return ``(secret, prefix, sha256)``.
+
+    Gateway look-ups use only the digest; the secret itself is kept encrypted
+    (:func:`seal_secret`) so that holders of ``keys.reveal`` can read it again.
+    """
     secret = KEY_PREFIX + secrets.token_urlsafe(32)
     return secret, secret[:12], key_digest(secret)
 
 
 def key_digest(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+def load_key_encryption_key(state_dir: Path, configured: str = "") -> bytes:
+    """Return the Fernet key that encrypts stored API-key secrets.
+
+    ``PORTAL_KEY_ENCRYPTION_KEY`` wins; otherwise ``<state>/key-encryption-key``
+    is created once with mode ``0600``. Losing it makes stored secrets unreadable
+    (keys keep authenticating, because look-ups use the SHA-256 digest).
+    """
+    if configured:
+        value = configured.strip().encode("ascii")
+    else:
+        path = state_dir / "key-encryption-key"
+        if not path.exists():
+            state_dir.mkdir(parents=True, exist_ok=True)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(Fernet.generate_key() + b"\n")
+        value = path.read_bytes().strip()
+    try:
+        Fernet(value)
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError("the API-key encryption key must be 32 url-safe base64-encoded bytes "
+                           "(cryptography.fernet.Fernet.generate_key())") from exc
+    return value
+
+
+def seal_secret(secret: str) -> str:
+    return Fernet(current_app.config["KEY_ENCRYPTION_KEY"]).encrypt(secret.encode("utf-8")).decode("ascii")
+
+
+def open_secret(token: str | None) -> str | None:
+    """Decrypt a stored secret; ``None`` when absent or sealed with another key."""
+    if not token:
+        return None
+    try:
+        return Fernet(current_app.config["KEY_ENCRYPTION_KEY"]).decrypt(token.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError):
+        return None
 
 
 # --------------------------------------------------------------------------- e-mail

@@ -1,18 +1,20 @@
-"""Administration: dashboard, users (CRUD), API-key review, logs, and grouped settings pages."""
+"""Administration: dashboard, users, roles and API keys (CRUD), key reveal, impersonation, logs, and settings."""
 from __future__ import annotations
 
 import csv
 import io
 import json
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import requests
-from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
-from flask_login import current_user
+from flask import (Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, session,
+                   url_for)
+from flask_login import current_user, login_user
 from sqlalchemy import func, or_, select
 from werkzeug.security import generate_password_hash
 
@@ -21,8 +23,10 @@ from . import telemetry
 from .auth import EMAIL, account_link
 from .db import get_db
 from .gateway import forget_keys
-from .models import KEY_STATUSES, PERMISSIONS, ApiKey, AuditEvent, OutboxMessage, RequestLog, Role, User, utcnow
-from .services import audit, deliver_smtp, permission_required, save_logo, send_mail, logo_path
+from .models import (KEY_STATUSES, PERMISSIONS, ApiKey, AuditEvent, OutboxMessage, RequestLog, Role, User, user_roles,
+                     utcnow)
+from .services import (IMPERSONATOR, audit, deliver_smtp, impersonator, logo_path, new_api_key, open_secret,
+                       permission_required, save_logo, seal_secret, send_mail)
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 WINDOWS = {"900": "15 minutes", "3600": "1 hour", "21600": "6 hours", "86400": "24 hours", "604800": "7 days"}
@@ -99,6 +103,13 @@ def _apply_user_form(db, user: User, creating: bool) -> str | None:
     user.email_verified = request.form.get("email_verified") == "1"
     role_ids = {int(r) for r in request.form.getlist("roles") if r.isdigit()}
     roles = [role for role in db.scalars(select(Role)) if role.id in role_ids]
+    actor = db.get(User, current_user.id)
+    if not actor.can("*"):
+        held = actor.permissions()
+        grantable = {role.id for role in db.scalars(select(Role)) if role.permission_set() <= held}
+        if any(role.id not in grantable and role not in user.roles for role in roles):
+            return "You can only assign roles whose permissions you hold yourself."
+        roles += [role for role in user.roles if role.id not in grantable and role not in roles]
     if user.id == current_user.id and not any("*" in role.permission_set() for role in roles):
         return "You cannot remove your own administrator role."
     user.roles = roles
@@ -168,10 +179,138 @@ def user_delete(user_id: int):
     return redirect(url_for(".users"))
 
 
+@bp.post("/users/<int:user_id>/impersonate")
+@permission_required("users.impersonate")
+def user_impersonate(user_id: int):
+    """Sign in as another user, like ``sudo -u``; :func:`auth.impersonation_stop` returns."""
+    db = get_db()
+    target = db.get(User, user_id) or abort(404)
+    actor = db.get(User, current_user.id)
+    error = None
+    if impersonator():
+        error = "Return to your own account before acting as another user."
+    elif target.id == actor.id:
+        error = "You are already signed in as yourself."
+    elif not target.active:
+        error = "Disabled accounts cannot be used; activate the account first."
+    elif not actor.can("*") and not target.permissions() <= actor.permissions():
+        error = "You can only act as users whose permissions you also hold."
+    if error:
+        flash(error, "warning")
+        return redirect(url_for(".user_edit", user_id=user_id))
+    audit(db, "impersonation_started", target.username)
+    db.commit()
+    real = {"id": actor.id, "username": actor.username}
+    login_user(target, remember=False, fresh=False)
+    session[IMPERSONATOR] = real
+    flash(f"You are now acting as {target.username}. Use “Return to my account” to stop.", "warning")
+    return redirect(url_for("public.index"))
+
+
+# --------------------------------------------------------------------------- roles
+ROLE_NAME = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
+
+
 @bp.get("/roles")
-@permission_required("users.manage")
 def roles():
-    return render_template("admin/roles.html", roles=get_db().scalars(select(Role)).all(), permissions=PERMISSIONS)
+    """Readable with ``users.manage`` (to assign roles) or ``roles.manage`` (to change them)."""
+    if not current_user.is_authenticated:
+        return current_app.login_manager.unauthorized()
+    if not (current_user.can("roles.manage") or current_user.can("users.manage")):
+        abort(403)
+    db = get_db()
+    counts = dict(db.execute(select(user_roles.c.role_id, func.count()).group_by(user_roles.c.role_id)).all())
+    return render_template("admin/roles.html", roles=db.scalars(select(Role).order_by(Role.id)).all(),
+                           permissions=PERMISSIONS, counts=counts)
+
+
+def _apply_role_form(db, role: Role) -> str | None:
+    actor = db.get(User, current_user.id)
+    if not role.builtin:
+        name = request.form.get("name", "").strip().lower()
+        if not ROLE_NAME.fullmatch(name):
+            return "Role names have 2-64 characters: a lower-case letter, then letters, digits, '.', '_', or '-'."
+        if db.scalar(select(Role).where(Role.name == name, Role.id != (role.id or 0))):
+            return "A role with that name already exists."
+        role.name = name
+    role.description = request.form.get("description", "").strip()[:256]
+    wanted = {p for p in request.form.getlist("permissions") if p in PERMISSIONS}
+    if role.name == "administrator":
+        wanted = {"*"}
+    elif not actor.can("*"):
+        held = actor.permissions()
+        if not wanted <= held:
+            return "You can only grant permissions that you hold yourself."
+        wanted |= role.permission_set() - held  # permissions the actor cannot touch are kept
+    held_before = actor.can("roles.manage")
+    role.permissions = " ".join(sorted(wanted))
+    db.flush()
+    db.expire(actor, ["roles"])
+    if held_before and not actor.can("roles.manage"):
+        return "This change would remove your own permission to manage roles."
+    return None
+
+
+@bp.route("/roles/new", methods=["GET", "POST"])
+@permission_required("roles.manage")
+def role_new():
+    db = get_db()
+    role = Role(name="", description="", permissions="")
+    if request.method == "POST":
+        error = _apply_role_form(db, role)
+        if error:
+            flash(error, "danger")
+        else:
+            db.add(role)
+            db.flush()
+            audit(db, "role_created", role.name, role.permissions)
+            db.commit()
+            flash("Role created.", "success")
+            return redirect(url_for(".roles"))
+    return render_template("admin/role_form.html", role=role, permissions=PERMISSIONS, creating=True)
+
+
+@bp.route("/roles/<int:role_id>", methods=["GET", "POST"])
+@permission_required("roles.manage")
+def role_edit(role_id: int):
+    db = get_db()
+    role = db.get(Role, role_id) or abort(404)
+    if request.method == "POST":
+        error = _apply_role_form(db, role)
+        if error:
+            db.rollback()
+            flash(error, "danger")
+        else:
+            audit(db, "role_updated", role.name, role.permissions)
+            db.commit()
+            forget_keys()
+            flash("Role saved.", "success")
+            return redirect(url_for(".roles"))
+    return render_template("admin/role_form.html", role=role, permissions=PERMISSIONS, creating=False)
+
+
+@bp.post("/roles/<int:role_id>/delete")
+@permission_required("roles.manage")
+def role_delete(role_id: int):
+    db = get_db()
+    role = db.get(Role, role_id) or abort(404)
+    if role.builtin:
+        flash(f"The built-in role {role.name} cannot be deleted.", "danger")
+        return redirect(url_for(".roles"))
+    actor = db.get(User, current_user.id)
+    remaining = set()
+    for other in actor.roles:
+        if other.id != role.id:
+            remaining |= other.permission_set()
+    if actor.can("roles.manage") and not ({"*", "roles.manage"} & remaining):
+        flash("Deleting this role would remove your own permission to manage roles.", "danger")
+        return redirect(url_for(".roles"))
+    audit(db, "role_deleted", role.name, role.permissions)
+    db.delete(role)
+    db.commit()
+    forget_keys()
+    flash("Role deleted; users who held it keep their other roles.", "success")
+    return redirect(url_for(".roles"))
 
 
 # --------------------------------------------------------------------------- API keys
@@ -222,8 +361,15 @@ def key_review(key_id: int):
         if error:
             flash(error, "warning")
             return redirect(request.referrer or url_for(".keys"))
-    elif action == "limit":
-        if request.form.get("binding"):
+    elif action in {"limit", "save"}:
+        name = request.form.get("name", "").strip()[:128]
+        if name:
+            key.name = name
+        if "reason" in request.form:
+            key.reason = request.form["reason"].strip()[:4000]
+        if request.form.get("binding") == "none":
+            key.allowed_origin = key.app_id = None
+        elif request.form.get("binding"):
             from .account import read_binding
             try:
                 key.allowed_origin, key.app_id = read_binding(request.form)
@@ -235,7 +381,8 @@ def key_review(key_id: int):
         days = request.form.get("expires_days", "").strip()
         if days.isdigit():
             key.expires_at = utcnow() + timedelta(days=int(days)) if int(days) else None
-        audit(db, "key_limits", f"{key.prefix}…", f"rate={key.rate_limit} expires={key.expires_at} {key.binding}")
+        audit(db, "key_updated", f"{key.prefix}… ({key.user.username})",
+              f"name={key.name!r} rate={key.rate_limit} expires={key.expires_at} {key.binding}")
     elif action == "delete":
         audit(db, "key_deleted", f"{key.prefix}… ({key.user.username})")
         db.delete(key)
@@ -245,6 +392,62 @@ def key_review(key_id: int):
     forget_keys()
     flash("API key updated.", "success")
     return redirect(request.referrer or url_for(".keys"))
+
+
+@bp.post("/users/<int:user_id>/keys")
+@permission_required("keys.manage")
+def key_create(user_id: int):
+    """Issue an active key for a user; an administrator may leave it unbound."""
+    db = get_db()
+    user = db.get(User, user_id) or abort(404)
+    name = request.form.get("name", "").strip()[:128]
+    reason = request.form.get("reason", "").strip()[:4000] or f"issued by administrator {current_user.username}"
+    origin = app_id = None
+    if request.form.get("binding") in {"origin", "app"}:
+        from .account import read_binding
+        try:
+            origin, app_id = read_binding(request.form)
+        except ValueError as exc:
+            flash(str(exc), "danger")
+            return redirect(url_for(".user_edit", user_id=user_id))
+    if not name:
+        flash("Give the key a name.", "danger")
+        return redirect(url_for(".user_edit", user_id=user_id))
+    secret, prefix, digest = new_api_key()
+    raw_rate, days = request.form.get("rate_limit", "").strip(), request.form.get("expires_days", "").strip()
+    key = ApiKey(user_id=user.id, name=name, reason=reason, prefix=prefix, key_hash=digest,
+                 secret_encrypted=seal_secret(secret), status="active", allowed_origin=origin, app_id=app_id,
+                 rate_limit=int(raw_rate) if raw_rate.isdigit() else None,
+                 expires_at=utcnow() + timedelta(days=int(days)) if days.isdigit() and int(days) else None,
+                 review_note="issued by an administrator", reviewed_by=current_user.id, reviewed_at=utcnow())
+    db.add(key)
+    db.flush()
+    audit(db, "key_created", f"{prefix}… ({user.username})", key.binding)
+    db.commit()
+    forget_keys()
+    flash(f"Active key {prefix}… created for {user.username}. Use the eye icon to read it.", "success")
+    return redirect(url_for(".user_edit", user_id=user_id))
+
+
+@bp.post("/keys/<int:key_id>/secret")
+@permission_required("keys.reveal")
+def key_secret(key_id: int):
+    """Return the complete secret as JSON (POST, CSRF-protected, never cached, audited)."""
+    db = get_db()
+    key = db.get(ApiKey, key_id) or abort(404)
+    secret = open_secret(key.secret_encrypted)
+    if secret is None:
+        response = jsonify({"error": "not_recoverable",
+                            "detail": "This key was issued before secrets were stored encrypted, or with another "
+                                      "encryption key; only its prefix is known."})
+        response.status_code = 404
+    else:
+        audit(db, "key_revealed", f"{key.prefix}… ({key.user.username})", request.form.get("purpose", "view")[:16])
+        db.commit()
+        response = jsonify({"id": key.id, "prefix": key.prefix, "secret": secret})
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return response
 
 
 # --------------------------------------------------------------------------- logs

@@ -40,6 +40,13 @@
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* Wide and full alignment: block themes widen aligned blocks with negative side
+   margins, which a fixed width of 100% would turn into a shift instead. */
+.dtw.alignwide,
+.dtw.alignfull {
+  width: auto;
+}
 .dtw[data-dtw-aspect] { height: auto; aspect-ratio: var(--dtw-aspect); }
 .dtw[data-dtw-theme="light"] {
   --dtw-panel-rgb: 250, 251, 252;

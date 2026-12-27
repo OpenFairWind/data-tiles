@@ -7,6 +7,7 @@
   <meta name="description" content="{{ site['site.tagline'] }}">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{% block title %}{{ site['site.name'] }}{% endblock %}</title>
   <link rel="manifest" href="{{ url_for('public.manifest') }}">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/icon-192.png') }}">
@@ -53,13 +54,13 @@
           </ul>
         </li>
         {% endif %}
-        {% if can('logs.view') or can('users.manage') or can('keys.manage') %}
+        {% if can('logs.view') or can('users.manage') or can('roles.manage') or can('keys.manage') %}
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle {% if request.blueprint == 'admin' and request.endpoint != 'admin.settings_page' %}active{% endif %}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">Administration</a>
           <ul class="dropdown-menu">
             {% if can('logs.view') %}<li><a class="dropdown-item" href="{{ url_for('admin.dashboard') }}">Dashboard</a></li>{% endif %}
-            {% if can('users.manage') %}<li><a class="dropdown-item" href="{{ url_for('admin.users') }}">Users</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('admin.roles') }}">Roles</a></li>{% endif %}
+            {% if can('users.manage') %}<li><a class="dropdown-item" href="{{ url_for('admin.users') }}">Users</a></li>{% endif %}
+            {% if can('users.manage') or can('roles.manage') %}<li><a class="dropdown-item" href="{{ url_for('admin.roles') }}">Roles</a></li>{% endif %}
             {% if can('keys.manage') %}<li><a class="dropdown-item" href="{{ url_for('admin.keys') }}">API key requests</a></li>{% endif %}
             {% if can('logs.view') %}<li><hr class="dropdown-divider"></li><li><h6 class="dropdown-header">Logs</h6></li>
             <li><a class="dropdown-item" href="{{ url_for('admin.logs') }}">Request log</a></li>
@@ -91,6 +92,15 @@
     </div>
   </div>
 </nav>
+{% if impersonator %}
+<div class="dt-impersonation border-bottom" role="status">
+  <div class="container-fluid px-3 px-lg-4 py-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+    <span><strong>Acting as {{ current_user.username }}.</strong> You signed in as {{ impersonator.username }}; every action is recorded under both names.</span>
+    <form method="post" action="{{ url_for('auth.impersonation_stop') }}" class="m-0"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-sm btn-dark" type="submit">Return to my account</button></form>
+  </div>
+</div>
+{% endif %}
 <div class="dt-toasts position-fixed top-0 end-0 p-3" aria-live="polite">
 {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}
   <div class="alert alert-{{ category if category in ['success','danger','warning','info'] else 'info' }} alert-dismissible shadow-sm" role="status">{{ message }}
@@ -109,6 +119,7 @@
 <div id="dt-offline" class="dt-offline d-none" role="status">You are offline. Cached pages remain available; data requests need a connection.</div>
 <script src="{{ url_for('static', filename='bootstrap.bundle.min.js') }}"></script>
 <script src="{{ url_for('static', filename='pwa.js') }}"></script>
+{% if can('keys.reveal') %}<script src="{{ url_for('static', filename='admin-keys.js') }}"></script>{% endif %}
 {% block scripts %}{% endblock %}
 </body>
 </html>

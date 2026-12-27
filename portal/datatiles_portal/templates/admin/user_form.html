@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "admin/_macros.html" import key_secret with context %}
 {% block title %}{{ 'New user' if creating else user.username }} · {{ site['site.name'] }}{% endblock %}
 {% block content %}
 <nav aria-label="breadcrumb"><ol class="breadcrumb small"><li class="breadcrumb-item"><a href="{{ url_for('admin.users') }}">Users</a></li><li class="breadcrumb-item active">{{ 'New' if creating else user.username }}</li></ol></nav>
@@ -13,7 +14,8 @@
         <input class="form-control" id="display_name" name="display_name" value="{{ user.display_name or '' }}" maxlength="128"></div>
       <fieldset><legend class="form-label fs-6">Roles</legend>
         {% for role in roles %}<div class="form-check"><input class="form-check-input" type="checkbox" name="roles" value="{{ role.id }}" id="role{{ role.id }}"
-          {% if role in user.roles or (creating and role.name == 'user') %}checked{% endif %}><label class="form-check-label" for="role{{ role.id }}">{{ role.name }} <span class="text-body-secondary small">— {{ role.description }}</span></label></div>{% endfor %}
+          {% if role in user.roles or (creating and role.name == 'user') %}checked{% endif %}
+          {% if not can('*') and role.permission_set()|reject('in', current_user.permissions())|list %}disabled{% endif %}><label class="form-check-label" for="role{{ role.id }}">{{ role.name }} <span class="text-body-secondary small">— {{ role.description }}</span></label></div>{% endfor %}
       </fieldset>
       <div class="d-flex flex-wrap gap-4">
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="active" value="1" id="active" {% if user.active %}checked{% endif %}><label class="form-check-label" for="active">Active</label></div>
@@ -27,11 +29,33 @@
   </div></div></div>
   {% if not creating %}
   <div class="col-lg-5 vstack gap-3">
+    {% if can('users.impersonate') and user.id != current_user.id and not impersonator %}
+    <div class="card shadow-sm border-warning"><div class="card-body small">
+      <h2 class="h6">Act as this user</h2>
+      <p>Sign in as {{ user.username }} to see the portal with their roles and keys, like <code>sudo -u</code>. A banner offers the way back; actions are audited as “{{ current_user.username }} as {{ user.username }}”. Passwords cannot be changed meanwhile.</p>
+      <form method="post" action="{{ url_for('admin.user_impersonate', user_id=user.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-warning" type="submit" {% if not user.active %}disabled title="Activate the account first"{% endif %}>Act as {{ user.username }}</button></form>
+    </div></div>
+    {% endif %}
     <div class="card shadow-sm"><div class="card-body small">
       <h2 class="h6">API keys</h2>
-      {% for key in user.api_keys %}<div class="d-flex justify-content-between border-bottom py-1"><span><code>{{ key.prefix }}…</code> {{ key.name }}</span><span class="badge dt-status-{{ key.status }}">{{ key.status }}</span></div>
+      {% for key in user.api_keys %}<div class="d-flex flex-wrap justify-content-between gap-1 border-bottom py-1"><span>{{ key_secret(key) if can('keys.manage') or can('keys.reveal') else key.prefix ~ '…' }} {{ key.name }}</span><span class="badge dt-status-{{ key.status }} align-self-center">{{ key.status }}</span></div>
       {% else %}<p class="text-body-secondary mb-0">None.</p>{% endfor %}
-      {% if user.api_keys %}<a class="d-inline-block mt-2" href="{{ url_for('admin.keys', status='all') }}">Review all keys</a>{% endif %}
+      {% if user.api_keys and can('keys.manage') %}<a class="d-inline-block mt-2" href="{{ url_for('admin.keys', status='all') }}">Edit or review all keys</a>{% endif %}
+      {% if can('keys.manage') %}
+      <details class="mt-3"><summary class="fw-semibold">New API key for this user</summary>
+        <form method="post" action="{{ url_for('admin.key_create', user_id=user.id) }}" class="row g-2 mt-1">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="col-12"><label class="form-label small mb-0" for="kname">Name</label><input class="form-control form-control-sm" id="kname" name="name" maxlength="128" required></div>
+          <div class="col-12"><label class="form-label small mb-0" for="kreason">Motivation (optional)</label><input class="form-control form-control-sm" id="kreason" name="reason" maxlength="4000"></div>
+          <div class="col-5"><label class="form-label small mb-0" for="kbind">Binding</label>
+            <select class="form-select form-select-sm" id="kbind" name="binding"><option value="none">none (any client)</option><option value="origin">website origin</option><option value="app">mobile app ID</option></select></div>
+          <div class="col-7"><label class="form-label small mb-0" for="kbindv">Origin or app ID</label><input class="form-control form-control-sm" id="kbindv" name="binding_value" placeholder="https://example.org or org.example.app"></div>
+          <div class="col-6"><label class="form-label small mb-0" for="krate">Limit/min</label><input class="form-control form-control-sm" id="krate" name="rate_limit" placeholder="default" inputmode="numeric"></div>
+          <div class="col-6"><label class="form-label small mb-0" for="kdays">Valid days</label><input class="form-control form-control-sm" id="kdays" name="expires_days" placeholder="no expiry" inputmode="numeric"></div>
+          <div class="col-12"><button class="btn btn-sm btn-primary" type="submit">Create active key</button></div>
+        </form></details>
+      {% endif %}
     </div></div>
     <div class="card shadow-sm border-danger"><div class="card-body">
       <h2 class="h6 text-danger">Delete user</h2>

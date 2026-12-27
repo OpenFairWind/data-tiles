@@ -13,7 +13,8 @@ from .auth import MIN_PASSWORD
 from .db import get_db
 from .gateway import forget_keys
 from .models import ApiKey, User, utcnow
-from .services import audit, check_app_id, new_api_key, normalise_origin, permission_required, send_mail
+from .services import (audit, check_app_id, impersonator, new_api_key, normalise_origin, permission_required, seal_secret,
+                       send_mail)
 
 bp = Blueprint("account", __name__, url_prefix="/account")
 
@@ -42,6 +43,7 @@ def issue_key(db, user: User, name: str, reason: str, origin: str | None, app_id
     days = cfg.get_int(db, "api.keys.default_days")
     auto = cfg.get_bool(db, "api.keys.auto_approve")
     key = ApiKey(user_id=user.id, name=name, reason=reason[:4000], prefix=prefix, key_hash=digest,
+                 secret_encrypted=seal_secret(secret),
                  status="active" if auto else "pending", allowed_origin=origin, app_id=app_id,
                  expires_at=utcnow() + timedelta(days=days) if days else None)
     if auto:
@@ -71,6 +73,9 @@ def profile():
         user = db.get(User, current_user.id)
         user.display_name = request.form.get("display_name", "").strip()[:128]
         new = request.form.get("new_password", "")
+        if new and impersonator():
+            flash("Passwords cannot be changed while acting as another user.", "danger")
+            return redirect(url_for(".profile"))
         if new:
             if user.password_hash and not check_password_hash(user.password_hash, request.form.get("current_password", "")):
                 flash("The current password is wrong.", "danger")
